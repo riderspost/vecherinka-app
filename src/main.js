@@ -10,6 +10,8 @@ import { renderProfilePage } from "./pages/profile.js";
 import { renderProfileSettings } from "./pages/profileSettings.js";
 import { renderReverseHome } from "./pages/reverse/home.js";
 import { mountReverseRoomPage } from "./pages/reverse/room.js";
+import { renderHatHome } from "./pages/hat/home.js";
+import { mountHatRoomPage } from "./pages/hat/room.js";
 import "./pwaInstall.js";
 import { authApi } from "./api.js";
 
@@ -47,6 +49,10 @@ function renderCurrentRoute() {
     renderHub(app, "ideas");
   } else if (route.name === "reverseHome") {
     renderReverseHome(app);
+  } else if (route.name === "hatHome") {
+    renderHatHome(app);
+  } else if (route.name === "hatRoom") {
+    mountHatRoomPage(app, route.code);
   } else if (route.name === "reverseRoom") {
     mountReverseRoomPage(app, route.code);
   } else if (route.name === "account") {

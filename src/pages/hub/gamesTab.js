@@ -50,7 +50,7 @@ export function renderGamesTab(shell) {
     GAMES.filter((g) => activeFilter === "all" || g.devices === activeFilter).forEach((game) => {
       const tile = document.createElement("button");
       tile.type = "button";
-      tile.className = `hub-tile t${((game.tone - 1) % 3) + 1}`;
+      tile.className = `hub-tile t${((game.tone - 1) % 4) + 1}`;
       tile.innerHTML = `
         <span class="hub-tile-art" aria-hidden="true">${game.emoji}</span>
         <span class="hub-tile-title">${escapeHtml(game.title)}</span>

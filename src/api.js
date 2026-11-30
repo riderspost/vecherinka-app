@@ -167,6 +167,20 @@ function uploadAudio(code, token, kind, blob, index) {
   return request("POST", `/api/reverse/rooms/${code}/${kind}`, form);
 }
 
+export const hatApi = {
+  createRoom: (payload) => request("POST", "/api/hat/rooms", payload),
+  start: (code, token) => request("POST", `/api/hat/rooms/${code}/start`, { token }),
+  getState: (code, token) => request("GET", `/api/hat/rooms/${code}/state?token=${encodeURIComponent(token)}`),
+  submitWords: (code, token, words) => request("POST", `/api/hat/rooms/${code}/words`, { token, words }),
+  advance: (code, token) => request("POST", `/api/hat/rooms/${code}/advance`, { token }),
+  startTurn: (code, token) => request("POST", `/api/hat/rooms/${code}/start-turn`, { token }),
+  guess: (code, token) => request("POST", `/api/hat/rooms/${code}/guess`, { token }),
+  skipWord: (code, token, violation) => request("POST", `/api/hat/rooms/${code}/skip-word`, { token, violation }),
+  endTurn: (code, token) => request("POST", `/api/hat/rooms/${code}/end-turn`, { token }),
+  skipTurn: (code, token) => request("POST", `/api/hat/rooms/${code}/skip-turn`, { token }),
+  end: (code, token) => request("POST", `/api/hat/rooms/${code}/end`, { token }),
+};
+
 export const reverseApi = {
   createRoom: (payload) => request("POST", "/api/reverse/rooms", payload),
   start: (code, token) => request("POST", `/api/reverse/rooms/${code}/start`, { token }),

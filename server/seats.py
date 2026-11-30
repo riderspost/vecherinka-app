@@ -16,12 +16,13 @@ from flask import Blueprint, jsonify, request
 
 from . import game
 from . import reverse_game as rg
+from . import hat_game as hg
 from .db import get_db
 from .rooms_common import get_player_or_404, get_room_or_404, players_with_presence
 
 seats_bp = Blueprint("seats", __name__, url_prefix="/api/rooms")
 
-SEAT_GAMES = ("sentence", "reverse")
+SEAT_GAMES = ("sentence", "reverse", "hat")
 MAX_PENDING_CLAIMS = 20
 
 
@@ -41,7 +42,9 @@ def players_word(n):
 
 
 def min_players(game_type):
-    return game.MIN_PLAYERS if game_type == "sentence" else rg.MIN_PLAYERS
+    if game_type == "sentence":
+        return game.MIN_PLAYERS
+    return hg.MIN_PLAYERS if game_type == "hat" else rg.MIN_PLAYERS
 
 
 def _room(db, code):
@@ -199,6 +202,11 @@ def kick_player(code):
     if target["is_host"]:
         return error("Хоста исключить нельзя")
 
+    if room["game_type"] == "hat" and room["status"] != "lobby":
+        st = hg.get_state(db, room["id"])
+        if st and st["phase"] != hg.PHASE_WRITING:
+            return error("В «Шляпе» убрать игрока можно только пока все пишут слова")
+
     # In the lobby anyone can be removed; once the game runs it has to keep its minimum.
     need = min_players(room["game_type"])
     if room["status"] != "lobby" and len(_seats(db, room["id"])) - 1 < need:
@@ -210,7 +218,12 @@ def kick_player(code):
 
     # the game must stop waiting for them
     room = get_room_or_404(db, code)
-    if room["game_type"] == "sentence":
+    if room["game_type"] == "hat":
+        # Teams are drawn once every player has written words; removing somebody
+        # is only possible before that (see the check above), and the game may
+        # now be ready to begin without them.
+        hg.remove_player_words(db, room, target["id"])
+    elif room["game_type"] == "sentence":
         game.tick(db, room)
     elif room["status"] == "playing":
         rnd = rg.get_current_round(db, room["id"])

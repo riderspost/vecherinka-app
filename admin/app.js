@@ -1465,7 +1465,7 @@ async function refreshUsers() {
   });
 }
 
-const ROOM_GAME_TYPE_LABEL = { fanty: "Фанты", sentence: "Продолжи предложение", reverse: "Наоборот" };
+const ROOM_GAME_TYPE_LABEL = { fanty: "Фанты", sentence: "Продолжи предложение", reverse: "Наоборот", hat: "Шляпа" };
 
 async function refreshRooms() {
   const rooms = await api("/rooms");

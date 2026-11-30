@@ -266,3 +266,61 @@ CREATE TABLE IF NOT EXISTS reverse_answers (
 
 CREATE INDEX IF NOT EXISTS idx_reverse_rounds_room ON reverse_rounds(room_id, round_number);
 CREATE INDEX IF NOT EXISTS idx_reverse_answers_round ON reverse_answers(round_id);
+
+-- Шляпа (слова в шляпе, команды, три раунда)
+
+CREATE TABLE IF NOT EXISTS hat_state (
+  room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+  -- writing -> teams -> round_intro -> turn_ready -> turn_running -> (turn_ready | round_result) -> ...
+  phase TEXT NOT NULL DEFAULT 'writing',
+  round_number INTEGER NOT NULL DEFAULT 0,
+  turn_number INTEGER NOT NULL DEFAULT 0,
+  current_team INTEGER NOT NULL DEFAULT 0,
+  explainer_id TEXT,
+  current_word_id TEXT,
+  turn_started_at REAL,
+  last_turn_json TEXT
+);
+
+-- Every word anybody wrote. Whether it is in the hat is per round: all words go
+-- back into the hat when a round starts.
+CREATE TABLE IF NOT EXISTS hat_words (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'hat',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS hat_teams (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  team_idx INTEGER NOT NULL,
+  turns_played INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (room_id, team_idx)
+);
+
+CREATE TABLE IF NOT EXISTS hat_members (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  player_id TEXT NOT NULL,
+  team_idx INTEGER NOT NULL,
+  order_idx INTEGER NOT NULL,
+  PRIMARY KEY (room_id, player_id)
+);
+
+-- What happened with each word in each turn: points are +1 / -1.
+CREATE TABLE IF NOT EXISTS hat_events (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  round_number INTEGER NOT NULL,
+  turn_number INTEGER NOT NULL,
+  team_idx INTEGER NOT NULL,
+  explainer_id TEXT,
+  word_id TEXT,
+  kind TEXT NOT NULL,            -- guessed | skipped | violation
+  points INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_hat_words_room ON hat_words(room_id);
+CREATE INDEX IF NOT EXISTS idx_hat_events_room ON hat_events(room_id);

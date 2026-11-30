@@ -6,7 +6,7 @@
 //   roomPath  where an existing room of this game lives
 //   devices   "own": everyone plays on their own phone; "shared": one phone for all
 //   min       the fewest players the game needs
-//   tone      which gradient the tile wears (t1..t3 in styles.css); tones
+//   tone      which gradient the tile wears (t1..t4 in styles.css); tones
 //             repeat when there are more games than gradients
 export const GAMES = [
   {
@@ -41,6 +41,17 @@ export const GAMES = [
     devices: "own",
     min: 2,
     tone: 3,
+  },
+  {
+    id: "hat",
+    path: "/hat",
+    roomPath: (code) => `/hat/r/${code}`,
+    emoji: "🎩",
+    title: "Шляпа",
+    desc: "Слова в шляпе: объясняйте их команде словами, жестами и одним словом",
+    devices: "own",
+    min: 4,
+    tone: 4,
   },
 ];
 

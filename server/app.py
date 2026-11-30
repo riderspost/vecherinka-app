@@ -19,6 +19,8 @@ from .auth import auth_bp
 from .fanty_routes import fanty_bp
 from .fanty_seed import seed_fanty_content
 from .reverse_routes import reverse_bp
+from .hat_routes import hat_bp
+from . import hat_game as hg
 from .seats import seats_bp
 from .reverse_seed import seed_reverse_blocks
 from .rooms_common import (
@@ -55,6 +57,7 @@ app.register_blueprint(admin_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(fanty_bp)
 app.register_blueprint(reverse_bp)
+app.register_blueprint(hat_bp)
 app.register_blueprint(seats_bp)
 
 
@@ -290,10 +293,17 @@ def join_room(code):
     # such mode, so for them one browser only ever gets one seat per room.
     if (
         not is_display
-        and room["game_type"] in ("sentence", "reverse")
+        and room["game_type"] in ("sentence", "reverse", "hat")
         and device_already_in_room(db, room["id"], device_id)
     ):
         return error("С этого устройства уже есть игрок в этой комнате")
+
+    if not is_display and room["game_type"] == "hat":
+        seated = db.execute(
+            "SELECT COUNT(*) AS c FROM players WHERE room_id = ? AND is_display = 0 AND left_at IS NULL", (room["id"],)
+        ).fetchone()["c"]
+        if seated >= hg.MAX_PLAYERS:
+            return error(f"В комнате уже {hg.MAX_PLAYERS} игроков — это максимум для «Шляпы»")
 
     gender = None
     if not is_display and room["game_type"] == "fanty":
