@@ -162,13 +162,62 @@ def test_time_up_ends_the_turn_and_the_next_team_is_up(client, raw_db):
     raw_db.commit()
     assert post(client, f"/rooms/{code}/end-turn", token=exp).status_code == 200
 
+    # the turn ends on a dedicated result screen; the host's "Далее" moves on
     after = state(client, code, host)["hat"]
-    assert after["phase"] == "turn_ready" and after["currentTeam"] != first_team
+    assert after["phase"] == "turn_result"
     assert after["lastTurn"]["points"] == 1 and after["lastTurn"]["reason"] == "time"
     # the word in play went back: 19 in the hat
     assert after["wordsInHat"] == 19
     scores = {t["idx"]: t["score"] for t in after["teams"]}
     assert scores[first_team] == 1
+
+    assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
+    next_hat = state(client, code, host)["hat"]
+    assert next_hat["phase"] == "turn_ready" and next_hat["currentTeam"] != first_team
+
+
+def test_turn_result_pauses_the_room_and_only_the_host_moves_on(client):
+    """Variant C: every turn closes on a dedicated screen with the last-turn
+    summary attached. The next team is already lined up; nobody explains until
+    the host clicks "Далее"."""
+    code, tokens = start_to_teams(client)
+    host = tokens[0]
+    post(client, f"/rooms/{code}/advance", token=host)  # teams -> round 1 rules
+    post(client, f"/rooms/{code}/advance", token=host)  # rules -> first turn
+    exp, hat = explainer_token(client, code, tokens)
+    first_team = hat["currentTeam"]
+    post(client, f"/rooms/{code}/start-turn", token=exp)
+    post(client, f"/rooms/{code}/guess", token=exp)
+    # The host may end the turn at any moment.
+    assert post(client, f"/rooms/{code}/end-turn", token=host).status_code == 200
+
+    st = state(client, code, host)["hat"]
+    assert st["phase"] == "turn_result"
+    assert st["lastTurn"]["teamIdx"] == first_team
+    assert st["lastTurn"]["points"] == 1 and st["lastTurn"]["reason"] == "host"
+    # The next team is already lined up; nobody is explaining.
+    assert st["currentTeam"] != first_team
+    assert st["explainerId"] is None
+    # No word is shown to anyone now, not even the explainer who just played.
+    assert "currentWord" not in state(client, code, exp)["hat"]
+
+    # A non-host's "Далее" is refused.
+    assert post(client, f"/rooms/{code}/advance", token=tokens[1]).status_code == 403
+    # The host's Далее starts the next turn.
+    assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
+    assert state(client, code, host)["hat"]["phase"] == "turn_ready"
+
+
+def test_turn_result_with_an_empty_hat_closes_the_round(client):
+    """If the last turn of a round empties the hat, the host's Далее goes
+    straight to the round's overall results instead of another turn."""
+    code, tokens = start_to_teams(client)
+    host = tokens[0]
+    assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
+    assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
+    play_round(client, code, tokens)  # ends on round_result after the final Далее
+    assert state(client, code, host)["hat"]["phase"] == "round_result"
+    assert state(client, code, host)["hat"]["wordsInHat"] == 0
 
 
 def test_a_lost_phone_does_not_freeze_the_turn(client, raw_db):
@@ -183,8 +232,8 @@ def test_a_lost_phone_does_not_freeze_the_turn(client, raw_db):
         (time.time() - hg.TURN_SECONDS - hg.TURN_GRACE_SECONDS - 5, code),
     )
     raw_db.commit()
-    # anybody's next poll settles it
-    assert state(client, code, host)["hat"]["phase"] == "turn_ready"
+    # anybody's next poll settles it — onto the turn-result screen
+    assert state(client, code, host)["hat"]["phase"] == "turn_result"
 
 
 def test_explainer_rotates_inside_a_team(client, raw_db):
@@ -198,6 +247,8 @@ def test_explainer_rotates_inside_a_team(client, raw_db):
         seen.setdefault(hat["currentTeam"], []).append(hat["explainerId"])
         post(client, f"/rooms/{code}/start-turn", token=exp)
         assert post(client, f"/rooms/{code}/skip-turn", token=host).status_code == 200
+        # the host clicks "Далее" past the turn-result screen
+        assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
     for team, explainers in seen.items():
         assert len(explainers) == 2 and explainers[0] != explainers[1]
 
@@ -209,6 +260,10 @@ def play_round(client, code, tokens):
         hat = state(client, code, host)["hat"]
         if hat["phase"] == "round_result":
             return hat
+        if hat["phase"] == "turn_result":
+            # the host clicks "Далее"; with an empty hat this closes the round
+            assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
+            continue
         exp, hat = explainer_token(client, code, tokens)
         assert hat["phase"] == "turn_ready", hat["phase"]
         post(client, f"/rooms/{code}/start-turn", token=exp)
@@ -292,3 +347,166 @@ def test_host_can_end_the_game_early(client):
     assert post(client, f"/rooms/{code}/end", token=tokens[1]).status_code == 403
     assert post(client, f"/rooms/{code}/end", token=tokens[0]).status_code == 200
     assert state(client, code, tokens[0])["room"]["status"] == "finished"
+
+
+# ---- pairs, reported violations, team names ----
+
+
+def _to_turn(client, players=4):
+    code, tokens = start_to_teams(client, players)
+    host = tokens[0]
+    post(client, f"/rooms/{code}/advance", token=host)
+    post(client, f"/rooms/{code}/advance", token=host)
+    return code, tokens
+
+
+def test_word_is_explained_to_one_teammate(client):
+    code, tokens = _to_turn(client)
+    exp, hat = explainer_token(client, code, tokens)
+    team = next(t for t in hat["teams"] if t["idx"] == hat["currentTeam"])
+    ids = [p["id"] for p in team["players"]]
+    assert hat["guesserId"] in ids and hat["guesserId"] != hat["explainerId"]
+    guesser = {state(client, code, t)["me"]["id"]: t for t in tokens}[hat["guesserId"]]
+    assert state(client, code, guesser)["hat"]["isGuesser"] is True
+    assert state(client, code, exp)["hat"]["isGuesser"] is False
+
+
+def test_pairs_go_round_a_team_of_three(client):
+    code, tokens = _to_turn(client, players=5)
+    host = tokens[0]
+    pairs = {}
+    for _ in range(10):  # two teams, so a team of three plays every second turn
+        exp, hat = explainer_token(client, code, tokens)
+        if len(next(t for t in hat["teams"] if t["idx"] == hat["currentTeam"])["players"]) == 3:
+            pairs.setdefault(hat["currentTeam"], []).append((hat["explainerId"], hat["guesserId"]))
+        post(client, f"/rooms/{code}/start-turn", token=exp)
+        post(client, f"/rooms/{code}/skip-turn", token=host)
+        post(client, f"/rooms/{code}/advance", token=host)
+    (seq,) = pairs.values()
+    first_three = seq[:3]
+    assert len({e for e, _ in first_three}) == 3  # everyone explains once
+    assert [g for _, g in first_three] == [first_three[1][0], first_three[2][0], first_three[0][0]]
+
+
+def test_violation_needs_more_than_half_of_the_other_teams(client):
+    code, tokens = _to_turn(client, players=6)  # three teams of two: four voters
+    exp, hat = explainer_token(client, code, tokens)
+    by_id = {state(client, code, t)["me"]["id"]: t for t in tokens}
+    own = {p["id"] for t in hat["teams"] if t["idx"] == hat["currentTeam"] for p in t["players"]}
+    voters = [t for pid, t in by_id.items() if pid not in own]
+    assert len(voters) == 4
+    post(client, f"/rooms/{code}/start-turn", token=exp)
+    word = state(client, code, exp)["hat"]["currentWord"]
+    # the playing team can't report
+    assert post(client, f"/rooms/{code}/violation", token=exp).status_code == 400
+    for t in voters[:2]:
+        assert post(client, f"/rooms/{code}/violation", token=t).status_code == 200
+    v = state(client, code, voters[0])["hat"]["violation"]
+    assert v["votes"] == 2 and v["need"] == 3 and v["voted"] is True
+    assert state(client, code, exp)["hat"]["currentWord"] == word  # not yet
+    assert post(client, f"/rooms/{code}/violation", token=voters[2]).status_code == 200
+    hat = state(client, code, exp)["hat"]
+    assert hat["currentWord"] != word  # went back into the hat, another one drawn
+    assert hat["turn"]["violations"] == 1 and hat["turn"]["points"] == -1
+    assert hat["turn"]["lastBack"]["kind"] == "violation"
+    assert hat["violation"]["votes"] == 0  # a new word, a fresh count
+
+
+def test_one_vote_is_enough_when_one_player_is_on_the_other_side(client):
+    code, tokens = _to_turn(client, players=5)  # teams of two and three
+    exp, hat = explainer_token(client, code, tokens)
+    if len(next(t for t in hat["teams"] if t["idx"] == hat["currentTeam"])["players"]) == 3:
+        return  # the other team has two players: covered by the test above
+    by_id = {state(client, code, t)["me"]["id"]: t for t in tokens}
+    own = {p["id"] for t in hat["teams"] if t["idx"] == hat["currentTeam"] for p in t["players"]}
+    voters = [t for pid, t in by_id.items() if pid not in own]
+    post(client, f"/rooms/{code}/start-turn", token=exp)
+    for t in voters:
+        post(client, f"/rooms/{code}/violation", token=t)
+    assert state(client, code, exp)["hat"]["turn"]["violations"] == 1
+
+
+def test_team_can_be_named_while_teams_form(client):
+    code, tokens = start_to_teams(client)
+    host = tokens[0]
+    assert post(client, f"/rooms/{code}/team-name", token=host, name="Шустрые хомяки").status_code == 200
+    teams = state(client, code, host)["hat"]["teams"]
+    mine = state(client, code, host)["hat"]["myTeam"]
+    assert next(t for t in teams if t["idx"] == mine)["name"] == "Шустрые хомяки"
+    assert post(client, f"/rooms/{code}/team-name", token=host, name="я").status_code == 400
+    assert post(client, f"/rooms/{code}/team-name", token=host, name="х" * 30).status_code == 400
+    # an empty name goes back to the players' names
+    assert post(client, f"/rooms/{code}/team-name", token=host, name="").status_code == 200
+    teams = state(client, code, host)["hat"]["teams"]
+    assert next(t for t in teams if t["idx"] == mine)["name"] is None
+
+
+# ---- words set aside in round 1 ----
+
+
+def _running_turn(client, players=4):
+    code, tokens = _to_turn(client, players)
+    exp, hat = explainer_token(client, code, tokens)
+    post(client, f"/rooms/{code}/start-turn", token=exp)
+    return code, tokens, exp
+
+
+def _end_turn_now(client, code, tokens):
+    assert post(client, f"/rooms/{code}/skip-turn", token=tokens[0]).status_code == 200
+
+
+def test_bad_word_is_set_aside_without_points(client):
+    code, tokens, exp = _running_turn(client)
+    other = next(t for t in tokens if t != exp)
+    first = state(client, code, exp)["hat"]
+    assert post(client, f"/rooms/{code}/bad-word", token=other).status_code == 400  # only the explainer
+    assert post(client, f"/rooms/{code}/bad-word", token=exp).status_code == 200
+    after = state(client, code, exp)["hat"]
+    assert after["currentWord"] != first["currentWord"]
+    assert after["wordsInHat"] == first["wordsInHat"] - 1  # the set-aside word is out of the hat for now
+    assert after["turn"]["points"] == 0 and after["turn"]["skipped"] == 0 and after["turn"]["violations"] == 0
+
+
+def test_set_aside_words_are_reviewed_by_the_host_and_banned_words_leave_the_game(client):
+    code, tokens, exp = _running_turn(client)
+    host = tokens[0]
+    word_a = state(client, code, exp)["hat"]["currentWord"]
+    post(client, f"/rooms/{code}/bad-word", token=exp)
+    word_b = state(client, code, exp)["hat"]["currentWord"]
+    post(client, f"/rooms/{code}/bad-word", token=exp)
+    _end_turn_now(client, code, tokens)
+
+    for t in tokens:  # everybody sees the list, only the host may mark
+        review = state(client, code, t)["hat"]["review"]
+        assert {w["text"] for w in review["words"]} == {word_a, word_b}
+        assert review["canReview"] is (t == host)
+        assert all(w["author"] for w in review["words"]) and all(w["verdict"] == "normal" for w in review["words"])
+    review = state(client, code, host)["hat"]["review"]
+    wid = {w["text"]: w["id"] for w in review["words"]}
+    assert post(client, f"/rooms/{code}/review-word", token=tokens[1], wordId=wid[word_a], verdict="proper").status_code == 403
+    assert post(client, f"/rooms/{code}/review-word", token=host, wordId=wid[word_a], verdict="nonsense").status_code == 400
+    assert post(client, f"/rooms/{code}/review-word", token=host, wordId=wid[word_a], verdict="proper").status_code == 200
+    verdicts = {w["text"]: w["verdict"] for w in state(client, code, tokens[2])["hat"]["review"]["words"]}
+    assert verdicts == {word_a: "proper", word_b: "normal"}
+
+    hat_before = state(client, code, host)["hat"]["wordsInHat"]
+    assert post(client, f"/rooms/{code}/advance", token=host).status_code == 200
+    hat = state(client, code, host)["hat"]
+    assert "review" not in hat
+    assert hat["wordsInHat"] == hat_before + 1  # the normal word came back, the bad one did not
+    # banned for good: later rounds don't bring it back
+    played = play_round(client, code, tokens)
+    assert played["wordsInHat"] == 0
+    post(client, f"/rooms/{code}/advance", token=host)
+    assert state(client, code, host)["hat"]["wordsInHat"] == 19  # 4 players x 5 words, minus the banned one
+
+
+def test_bad_word_is_only_for_round_one(client):
+    code, tokens = _to_turn(client)
+    host = tokens[0]
+    play_round(client, code, tokens)
+    post(client, f"/rooms/{code}/advance", token=host)  # round 2 rules
+    post(client, f"/rooms/{code}/advance", token=host)
+    exp, _ = explainer_token(client, code, tokens)
+    post(client, f"/rooms/{code}/start-turn", token=exp)
+    assert post(client, f"/rooms/{code}/bad-word", token=exp).status_code == 400

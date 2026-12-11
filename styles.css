@@ -5542,3 +5542,180 @@ h2, h3 {
 .hat-winners .hat-team-avatars > span { width: 44px; height: 44px; font-size: 26px; background: rgba(255, 255, 255, .25); border-color: transparent; }
 .hat-winners .hat-team-avatars .avatar-emoji { width: auto; height: auto; font-size: 26px; line-height: 1; }
 .hat-winners small { color: rgba(42, 16, 48, .8); font-weight: 700; }
+
+/* ---- Шляпа: экран хода (1C) + вспышка ±1 (3A) ---- */
+
+/* Big indicator of which team is playing right now */
+.hat-playing {
+  margin: 12px 0 6px; padding: 14px 12px; border-radius: 22px;
+  text-align: center;
+  background: var(--hub-surface);
+  border: 2px solid var(--hub-line);
+}
+.hat-playing.mine { border-color: var(--hub-pink); background: rgba(255, 93, 162, .10); }
+.hat-playing small { display: block; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--hub-dim); }
+.hat-playing .hat-playing-names { display: block; margin-top: 4px; font-size: 22px; font-weight: 800; color: var(--hub-text); }
+.hat-playing .hat-team-avatars { justify-content: center; margin-top: 8px; }
+.hat-playing .hat-team-avatars > span { width: 42px; height: 42px; font-size: 24px; }
+
+/* Big explainer identity — avatar, "объясняет", name */
+.hat-explainer-big {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  margin: 12px 0 10px;
+}
+.hat-explainer-big .hat-big-avatar {
+  width: 72px; height: 72px; font-size: 44px;
+  border-radius: 50%; background: var(--hub-surface); border: 2px solid var(--hub-line);
+  display: grid; place-items: center; overflow: hidden;
+}
+.hat-explainer-big .hat-big-avatar .avatar-img { width: 100%; height: 100%; object-fit: cover; }
+.hat-explainer-big small { font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--hub-dim); margin-top: 6px; }
+.hat-explainer-big b { font-size: 22px; color: var(--hub-text); }
+
+/* Compact score row: 3 угадано · 1 пропуск · +3 */
+.hat-score-row {
+  display: flex; justify-content: center; align-items: flex-end; gap: 22px;
+  margin: 14px 0 8px; color: var(--hub-dim); font-size: 12px; text-align: center;
+}
+.hat-score-row > div { min-width: 60px; }
+.hat-score-row b { display: block; font-size: 30px; font-weight: 900; color: var(--hub-text); font-variant-numeric: tabular-nums; }
+
+/* Chips row during a turn — smaller than before */
+.hat-turn-chips { margin: 6px 0 2px; }
+.hat-turn-chips .hat-chips span { font-size: 12px; padding: 3px 10px; }
+
+/* Flash overlay when the explainer marks a word (+1 / -1) */
+.hat-flash {
+  position: fixed; inset: 0; z-index: 400;
+  display: grid; place-items: center;
+  pointer-events: none;
+  background: rgba(92, 217, 122, .16);
+  animation: hat-flash-fade 1.4s ease-out forwards;
+}
+.hat-flash .hat-flash-card {
+  padding: 14px 26px; border-radius: 22px; min-width: 200px;
+  text-align: center; border: 2px solid;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+  animation: hat-flash-pop .5s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.hat-flash b { display: block; font-size: 30px; font-weight: 900; color: #d6ffd9; }
+.hat-flash small { display: block; margin-top: 3px; font-size: 13px; font-weight: 700; color: #d6ffd9; opacity: .92; }
+.hat-flash.ok .hat-flash-card { background: #1b4a25; border-color: #5cd97a; }
+.hat-flash.warn { background: rgba(255, 181, 74, .16); }
+.hat-flash.warn .hat-flash-card { background: #4d3d10; border-color: #ffb54a; }
+.hat-flash.warn b, .hat-flash.warn small { color: #fff2cf; }
+.hat-flash.bad { background: rgba(255, 122, 122, .16); }
+.hat-flash.bad .hat-flash-card { background: #4d1919; border-color: #ff7a7a; }
+.hat-flash.bad b, .hat-flash.bad small { color: #ffdede; }
+@keyframes hat-flash-fade { 0% { opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hat-flash-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+/* Prominent "words guessed in the previous turn" card at turn_ready */
+.hat-last.big {
+  margin: 12px 0 12px; padding: 14px 14px 16px;
+  background: rgba(54, 209, 220, .10); border: 2px solid rgba(54, 209, 220, .5);
+  text-align: center;
+}
+.hat-last.big > b { font-size: 15px; }
+.hat-last.big > small { margin-top: 4px; }
+.hat-last.big .hat-chips { margin-top: 10px; justify-content: center; }
+.hat-last.big .hat-chips span { font-size: 14px; padding: 6px 14px; background: rgba(54, 209, 220, .18); color: var(--hub-text); border: 1px solid rgba(54, 209, 220, .5); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hat-flash { animation-duration: 1.4s; }
+  .hat-flash .hat-flash-card { animation: none; }
+  .guess-banner-pink { animation: none; }
+}
+
+/* Guesser emphasis for 2A — pink banner (kept for future use) */
+.guess-banner-pink {
+  background: linear-gradient(135deg, rgba(255, 93, 162, .18), rgba(217, 70, 239, .14));
+  border: 2px solid var(--hub-pink);
+  border-radius: 16px;
+  padding: 12px 14px; text-align: center; margin: 6px 0 8px;
+}
+
+/* Variant C: dedicated turn_result screen */
+.hat-turn-result {
+  margin: 20px auto 18px; padding: 26px 16px 24px;
+  border-radius: 26px; text-align: center;
+  background: linear-gradient(180deg, #241c4d, #1a1440);
+  border: 2px solid var(--hub-line);
+  max-width: 380px;
+}
+.hat-turn-result .kicker { font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--hub-dim); }
+.hat-turn-result .delta {
+  font-size: 88px; font-weight: 900; line-height: 1;
+  margin: 10px 0 8px; font-variant-numeric: tabular-nums;
+}
+.hat-turn-result .delta.pos { color: var(--ok); }
+.hat-turn-result .delta.neg { color: var(--bad); }
+.hat-turn-result .delta.zero { color: var(--hub-dim); }
+.hat-turn-result .team { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 6px 0 14px; }
+.hat-turn-result .team .hat-team-avatars > span { width: 44px; height: 44px; font-size: 24px; }
+.hat-turn-result .team b { font-size: 20px; color: var(--hub-text); }
+.hat-turn-result .stats { font-size: 13px; color: var(--hub-dim); }
+.hat-turn-result .stats b { color: var(--hub-text); }
+
+/* ---- Шляпа: пары, журнал событий, названия команд, нарушение ---- */
+.hat-team-title { display: block; margin: 0 0 6px; font-size: 18px; color: var(--hub-text); }
+.hat-team-title:empty { display: none; }
+.hat-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.hat-name-row .text-input { flex: 1 1 100%; }
+.hat-dice { padding: 8px 12px; border-radius: 14px; font: inherit; font-size: 13px; cursor: pointer; color: var(--hub-text); background: var(--hub-surface); border: 1.5px solid var(--hub-line); }
+.hat-name-note { font-size: 12px; color: var(--hub-dim); }
+
+.hat-pair { margin: 8px 0; text-align: center; }
+.hat-pair-faces { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 6px; }
+.hat-pair-arrow { font-size: 26px; color: var(--hub-pink); }
+.hat-pair b { display: block; font-size: 18px; color: var(--hub-text); }
+.hat-pair small { display: block; margin-top: 2px; font-size: 12px; color: var(--hub-dim); }
+.hat-steps { margin: 10px 0 6px; padding: 12px 14px; border-radius: 18px; background: var(--hub-surface); border: 1.5px solid var(--hub-line); font-size: 14px; line-height: 1.9; color: var(--hub-text); }
+
+.hat-tag-line { text-align: center; font-size: 13px; color: var(--hub-dim); margin-bottom: 4px; }
+.hat-skip.wide { width: 100%; flex: none; margin-top: 8px; }
+.hat-who { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 6px 0 10px; }
+.hat-who b { font-size: 26px; font-weight: 800; color: var(--hub-text); }
+.hat-who small { font-size: 14px; color: var(--hub-dim); }
+.hat-who-face { position: relative; }
+.hat-who-face i { position: absolute; right: -10px; bottom: -4px; font-style: normal; font-size: 30px; }
+.hat-big-avatar.xl { width: 104px; height: 104px; font-size: 60px; border: 3px solid var(--hub-pink); }
+.hat-role-caption { text-align: center; font-size: 12px; letter-spacing: .14em; color: #6ff0a4; }
+.hat-role-line { height: 2px; margin: 4px 30px 10px; background: #6ff0a4; opacity: .4; }
+.hat-slips { text-align: center; font-size: 28px; letter-spacing: 2px; min-height: 40px; }
+.hat-slips span { font-size: 15px; color: var(--hub-dim); letter-spacing: 0; margin-left: 6px; }
+.hat-journal { margin: 12px 0 0; padding: 8px 10px; border-left: 4px solid #ff7a7a; border-radius: 0 10px 10px 0; background: var(--hub-surface); font-size: 13px; color: var(--hub-text); }
+.hat-journal small { display: block; margin-top: 2px; color: var(--hub-dim); }
+
+.hat-outline { margin: 8px 0; padding: 10px; border-radius: 8px; text-align: center; border: 2px solid var(--hub-line); }
+.hat-outline.mine { border-color: var(--hub-pink); }
+.hat-outline small { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--hub-dim); }
+.hat-outline b { display: block; margin: 2px 0 4px; font-size: 17px; color: var(--hub-text); }
+.hat-outline-pair { font-size: 13px; color: var(--hub-text); }
+.hat-watch { margin: 6px 0; text-align: center; font-size: 13px; color: #ffd23f; }
+.hat-violation {
+  width: 100%; margin-top: 12px; padding: 12px; border-radius: 16px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+  color: #ffb3b3; background: transparent; border: 1.5px solid rgba(255, 122, 122, .6);
+}
+.hat-violation small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--hub-dim); }
+.hat-violation:disabled { opacity: .6; }
+
+/* ---- Шляпа: плохие слова (раунд 1) ---- */
+.hat-skip.hat-bad { border-style: dashed; margin-top: 8px; color: var(--hub-dim); }
+.hat-review { margin: 12px 0 6px; }
+.hat-review-intro { padding: 10px 12px; border-radius: 14px; background: var(--hub-surface); border: 1.5px solid var(--hub-line); font-size: 13px; line-height: 1.4; color: var(--hub-dim); }
+.hat-review-card { margin-top: 8px; padding: 12px; border-radius: 18px; text-align: center; background: var(--hub-surface); border: 1.5px solid var(--hub-line); }
+.hat-review-card.bad { border-color: rgba(255, 122, 122, .6); }
+.hat-review-card b { display: block; font-size: 22px; color: var(--hub-text); }
+.hat-review-card small { display: block; margin-top: 2px; font-size: 12px; color: var(--hub-dim); }
+.hat-seg { display: flex; margin-top: 8px; border-radius: 12px; overflow: hidden; border: 1px solid var(--hub-line); }
+.hat-seg-btn { flex: 1; padding: 9px 6px; border: 0; font: inherit; font-size: 14px; cursor: pointer; color: var(--hub-text); background: transparent; }
+.hat-seg-btn.on { font-weight: 800; background: #27c36b; color: #06361a; }
+.hat-review-card.bad .hat-seg-btn.on { background: #b0364d; color: #fff; }
+.hat-seg-btn:disabled { cursor: default; }
+.hat-reasons { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 8px; }
+.hat-chip { padding: 6px 10px; border-radius: 999px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--hub-dim); background: transparent; border: 1.5px solid var(--hub-line); }
+.hat-chip.on { color: #fff; background: var(--hub-pink); border-color: var(--hub-pink); }
+.hat-chip:disabled { cursor: default; }
+.hat-review-sum { margin-top: 10px; text-align: center; font-size: 13px; color: var(--hub-dim); }
+.hat-review-sum b { color: var(--hub-text); }

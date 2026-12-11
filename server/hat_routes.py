@@ -127,6 +127,28 @@ def skip_word(code):
     )
 
 
+@hat_bp.route("/rooms/<code>/bad-word", methods=["POST"])
+def bad_word(code):
+    return _action(code, None, lambda db, room, player, data: hg.bad_word(db, room, player))
+
+
+@hat_bp.route("/rooms/<code>/review-word", methods=["POST"])
+def review_word(code):
+    return _action(
+        code, "host", lambda db, room, player, data: hg.review_word(db, room, data.get("wordId"), data.get("verdict"))
+    )
+
+
+@hat_bp.route("/rooms/<code>/violation", methods=["POST"])
+def violation(code):
+    return _action(code, None, lambda db, room, player, data: hg.vote_violation(db, room, player))
+
+
+@hat_bp.route("/rooms/<code>/team-name", methods=["POST"])
+def team_name(code):
+    return _action(code, None, lambda db, room, player, data: hg.set_team_name(db, room, player, data.get("name")))
+
+
 @hat_bp.route("/rooms/<code>/end-turn", methods=["POST"])
 def end_turn(code):
     return _action(code, None, lambda db, room, player, data: hg.end_turn(db, room, player))
@@ -148,11 +170,16 @@ def end_game(code):
 
 def _team_view(db, room, teams, scores, st):
     result = []
+    names = {
+        r["team_idx"]: r["name"]
+        for r in db.execute("SELECT team_idx, name FROM hat_teams WHERE room_id = ?", (room["id"],)).fetchall()
+    }
     for idx in sorted(teams):
         s = scores.get(idx, {"total": 0, "rounds": {}})
         result.append(
             {
                 "idx": idx,
+                "name": names.get(idx),
                 "players": [player_public(p) for p in teams[idx]],
                 "score": s["total"],
                 "roundScores": {str(k): v for k, v in s["rounds"].items()},
@@ -211,9 +238,29 @@ def _build_hat_state(db, room, player):
     hat["currentTeam"] = st["current_team"]
     hat["explainerId"] = st["explainer_id"]
     hat["isExplainer"] = st["explainer_id"] == player["id"]
+    hat["guesserId"] = st["guesser_id"]
+    hat["isGuesser"] = bool(st["guesser_id"]) and st["guesser_id"] == player["id"]
     hat["turnNumber"] = st["turn_number"]
     if st["last_turn_json"]:
         hat["lastTurn"] = json.loads(st["last_turn_json"])
+
+    if phase == hg.PHASE_TURN_RESULT:
+        # words set aside in round 1: everybody sees the review, only the host marks
+        held = hg.held_words(db, room["id"])
+        if held:
+            names = {p["id"]: p["name"] for p in active}
+            hat["review"] = {
+                "canReview": bool(player["is_host"]),
+                "words": [
+                    {
+                        "id": w["id"],
+                        "text": w["text"],
+                        "author": names.get(w["author_id"]),
+                        "verdict": w["review"] or hg.REVIEW_NORMAL,
+                    }
+                    for w in held
+                ],
+            }
 
     if phase == hg.PHASE_TURN_RUNNING:
         hat["turnStartedAt"] = st["turn_started_at"]
@@ -223,7 +270,7 @@ def _build_hat_state(db, room, player):
             hat["currentWord"] = word["text"] if word else None
         # what has been guessed in this turn so far is no secret any more
         rows = db.execute(
-            """SELECT e.kind, e.points, w.text FROM hat_events e LEFT JOIN hat_words w ON w.id = e.word_id
+            """SELECT e.kind, e.points, e.note, w.text FROM hat_events e LEFT JOIN hat_words w ON w.id = e.word_id
                WHERE e.room_id = ? AND e.round_number = ? AND e.turn_number = ? ORDER BY e.rowid""",
             (room["id"], st["round_number"], st["turn_number"]),
         ).fetchall()
@@ -232,6 +279,19 @@ def _build_hat_state(db, room, player):
             "skipped": sum(1 for r in rows if r["kind"] == "skipped"),
             "violations": sum(1 for r in rows if r["kind"] == "violation"),
             "points": sum(r["points"] for r in rows),
+        }
+        # the latest word that went back into the hat (skip or reported violation)
+        back = [r for r in rows if r["kind"] in ("skipped", "violation")]
+        if back:
+            hat["turn"]["lastBack"] = {"kind": back[-1]["kind"], "count": len(back), "note": back[-1]["note"]}
+        voters = hg.violation_voters(db, room["id"], st)
+        votes = hg.violation_votes(db, room["id"], st)
+        hat["violation"] = {
+            "canVote": player["id"] in {p["id"] for p in voters},
+            "voted": player["id"] in votes,
+            "votes": len(votes),
+            "need": hg.votes_needed(voters),
+            "voters": len(voters),
         }
     return hat
 

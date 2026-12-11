@@ -30,6 +30,7 @@ PHASE_TEAMS = "teams"
 PHASE_ROUND_INTRO = "round_intro"
 PHASE_TURN_READY = "turn_ready"
 PHASE_TURN_RUNNING = "turn_running"
+PHASE_TURN_RESULT = "turn_result"
 PHASE_ROUND_RESULT = "round_result"
 
 ROUNDS_INFO = [
@@ -49,6 +50,10 @@ ROUNDS_INFO = [
         "violation": "Сказали больше одного слова или однокоренное",
     },
 ]
+
+# The host's verdict on a word that was set aside as "maybe against the rules".
+REVIEW_NORMAL = "normal"
+REVIEW_BAD = ("bad", "proper", "not_noun", "invented")
 
 _lock = threading.Lock()
 
@@ -219,13 +224,25 @@ def remove_player_words(db, room, player_id):
 
 def advance(db, room):
     """The host moves on: from the teams to the first round, from a round's
-    rules to its first turn, from a round's result to the next round."""
+    rules to its first turn, from a turn's result to the next turn (or to the
+    round's overall results if the hat is empty), from a round's result to the
+    next round."""
     with _lock:
         st = get_state(db, room["id"])
         if st["phase"] == PHASE_TEAMS:
             _start_round(db, room, 1, first_team=0)
         elif st["phase"] == PHASE_ROUND_INTRO:
             _prepare_turn(db, room, st["current_team"])
+        elif st["phase"] == PHASE_TURN_RESULT:
+            _settle_held_words(db, room)
+            if not words_in_hat(db, room["id"]):
+                db.execute(
+                    "UPDATE hat_state SET phase = ? WHERE room_id = ?",
+                    (PHASE_ROUND_RESULT, room["id"]),
+                )
+                db.commit()
+            else:
+                _prepare_turn(db, room, st["current_team"])
         elif st["phase"] == PHASE_ROUND_RESULT:
             if st["round_number"] >= TOTAL_ROUNDS:
                 finish_game(db, room)
@@ -235,33 +252,90 @@ def advance(db, room):
             raise HatError("Сейчас нечего продолжать")
 
 
+def held_words(db, room_id):
+    return db.execute(
+        "SELECT * FROM hat_words WHERE room_id = ? AND state = 'held' ORDER BY rowid", (room_id,)
+    ).fetchall()
+
+
+def _settle_held_words(db, room):
+    """The host moved on: words found bad leave the game, the rest go back into the hat."""
+    for w in held_words(db, room["id"]):
+        banned = w["review"] in REVIEW_BAD
+        db.execute("UPDATE hat_words SET state = ?, review = NULL WHERE id = ?", ("banned" if banned else "hat", w["id"]))
+    db.commit()
+
+
+def review_word(db, room, word_id, verdict):
+    """The host's verdict on a word set aside in round 1."""
+    with _lock:
+        st = get_state(db, room["id"])
+        if st["phase"] != PHASE_TURN_RESULT:
+            raise HatError("Слова разбирают после хода")
+        if verdict != REVIEW_NORMAL and verdict not in REVIEW_BAD:
+            raise HatError("Неизвестный вердикт")
+        w = db.execute(
+            "SELECT * FROM hat_words WHERE id = ? AND room_id = ? AND state = 'held'", (word_id, room["id"])
+        ).fetchone()
+        if not w:
+            raise HatError("Этого слова нет в списке")
+        db.execute("UPDATE hat_words SET review = ? WHERE id = ?", (verdict, word_id))
+        db.commit()
+
+
+def bad_word(db, room, player):
+    """Round 1 only: the explainer sets aside a word that may break the rules
+    (a proper name, not a noun, made up). It goes neither back into the hat
+    nor into the guessed ones, and costs nothing; the host decides after the turn."""
+    with _lock:
+        st = _require_running(db, room, player)
+        if st["round_number"] != 1:
+            raise HatError("Плохое слово можно отметить только в первом раунде")
+        if not st["current_word_id"]:
+            raise HatError("Слова закончились")
+        _log(db, room, st, "held", 0)
+        db.execute("UPDATE hat_words SET state = 'held', review = NULL WHERE id = ?", (st["current_word_id"],))
+        db.commit()
+        if not _draw_word(db, room):
+            _end_turn(db, room, "hat_empty")
+
+
 def _start_round(db, room, number, first_team):
     # all the words are back in the hat for every round
-    db.execute("UPDATE hat_words SET state = 'hat' WHERE room_id = ?", (room["id"],))
+    # (words the host found against the rules stay out)
+    db.execute("UPDATE hat_words SET state = 'hat' WHERE room_id = ? AND state != 'banned'", (room["id"],))
     db.execute(
-        """UPDATE hat_state SET phase = ?, round_number = ?, current_team = ?, explainer_id = NULL,
+        """UPDATE hat_state SET phase = ?, round_number = ?, current_team = ?, explainer_id = NULL, guesser_id = NULL,
            current_word_id = NULL, turn_started_at = NULL, last_turn_json = NULL WHERE room_id = ?""",
         (PHASE_ROUND_INTRO, number, first_team, room["id"]),
     )
     db.commit()
 
 
-def _explainer_for(db, room_id, team_idx):
+def _pair_for(db, room_id, team_idx):
+    """(explainer_id, guesser_id): the word is explained to one teammate. The
+    pairs go round the team: A->B, B->C, C->A (in a team of two: A->B, B->A)."""
     members = team_members(db, room_id).get(team_idx, [])
     if not members:
-        return None
+        return None, None
     turns = db.execute(
         "SELECT turns_played FROM hat_teams WHERE room_id = ? AND team_idx = ?", (room_id, team_idx)
     ).fetchone()
-    return members[(turns["turns_played"] if turns else 0) % len(members)]["id"]
+    i = (turns["turns_played"] if turns else 0) % len(members)
+    guesser = members[(i + 1) % len(members)]["id"] if len(members) > 1 else None
+    return members[i]["id"], guesser
+
+
+def _explainer_for(db, room_id, team_idx):
+    return _pair_for(db, room_id, team_idx)[0]
 
 
 def _prepare_turn(db, room, team_idx):
-    explainer = _explainer_for(db, room["id"], team_idx)
+    explainer, guesser = _pair_for(db, room["id"], team_idx)
     db.execute(
-        """UPDATE hat_state SET phase = ?, current_team = ?, explainer_id = ?, current_word_id = NULL,
+        """UPDATE hat_state SET phase = ?, current_team = ?, explainer_id = ?, guesser_id = ?, current_word_id = NULL,
            turn_started_at = NULL WHERE room_id = ?""",
-        (PHASE_TURN_READY, team_idx, explainer, room["id"]),
+        (PHASE_TURN_READY, team_idx, explainer, guesser, room["id"]),
     )
     db.commit()
 
@@ -312,12 +386,12 @@ def _time_left(st):
     return st["turn_started_at"] + TURN_SECONDS - time.time()
 
 
-def _log(db, room, st, kind, points):
+def _log(db, room, st, kind, points, note=None):
     db.execute(
-        """INSERT INTO hat_events (id, room_id, round_number, turn_number, team_idx, explainer_id, word_id, kind, points)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO hat_events (id, room_id, round_number, turn_number, team_idx, explainer_id, word_id, kind, points, note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (gen_id(), room["id"], st["round_number"], st["turn_number"], st["current_team"], st["explainer_id"],
-         st["current_word_id"], kind, points),
+         st["current_word_id"], kind, points, note),
     )
 
 
@@ -331,6 +405,81 @@ def mark_guessed(db, room, player):
         db.commit()
         if not _draw_word(db, room):
             _end_turn(db, room, "hat_empty")
+
+
+def violation_voters(db, room_id, st):
+    """Who may report a violation: the players of the other teams (not the
+    team that is playing)."""
+    own = {p["id"] for p in team_members(db, room_id).get(st["current_team"], [])}
+    return [p for p in get_active_players(db, room_id) if p["id"] not in own]
+
+
+def votes_needed(voters):
+    """More than half of the voters."""
+    return len(voters) // 2 + 1
+
+
+def violation_votes(db, room_id, st):
+    if not st["current_word_id"]:
+        return set()
+    rows = db.execute(
+        "SELECT player_id FROM hat_votes WHERE room_id = ? AND turn_number = ? AND word_id = ?",
+        (room_id, st["turn_number"], st["current_word_id"]),
+    ).fetchall()
+    return {r["player_id"] for r in rows}
+
+
+def vote_violation(db, room, player):
+    """A player of another team reports a violation. When more than half of the
+    other teams' players did, the word goes back into the hat for -1, as if the
+    explainer had skipped it."""
+    with _lock:
+        st = get_state(db, room["id"])
+        if st["phase"] != PHASE_TURN_RUNNING:
+            raise HatError("Сейчас идёт не ход")
+        if _time_left(st) < -TURN_GRACE_SECONDS:
+            _end_turn(db, room, "time")
+            raise HatError("Время вышло")
+        voters = violation_voters(db, room["id"], st)
+        if player["id"] not in {p["id"] for p in voters}:
+            raise HatError("Нарушение отмечают игроки других команд")
+        if not st["current_word_id"]:
+            raise HatError("Слова закончились")
+        db.execute(
+            "INSERT OR IGNORE INTO hat_votes (room_id, turn_number, word_id, player_id) VALUES (?, ?, ?, ?)",
+            (room["id"], st["turn_number"], st["current_word_id"], player["id"]),
+        )
+        count = len(violation_votes(db, room["id"], st))
+        if count >= votes_needed(voters):
+            _log(db, room, st, "violation", -1, note=f"{count} из {len(voters)}")
+            db.execute(
+                "DELETE FROM hat_votes WHERE room_id = ? AND turn_number = ?", (room["id"], st["turn_number"])
+            )
+            db.commit()
+            _draw_word(db, room, avoid_id=st["current_word_id"])
+        else:
+            db.commit()
+
+
+def set_team_name(db, room, player, name):
+    with _lock:
+        st = get_state(db, room["id"])
+        if st["phase"] not in (PHASE_TEAMS, PHASE_ROUND_INTRO):
+            raise HatError("Название можно задать, пока команды собираются")
+        mine = next(
+            (idx for idx, members in team_members(db, room["id"]).items() if any(m["id"] == player["id"] for m in members)),
+            None,
+        )
+        if mine is None:
+            raise HatError("Вы не в команде")
+        clean = re.sub(r"\s+", " ", (name or "").strip())
+        if clean and (len(clean) < 2 or len(clean) > 24):
+            raise HatError("Название: от 2 до 24 символов")
+        db.execute(
+            "UPDATE hat_teams SET name = ? WHERE room_id = ? AND team_idx = ?",
+            (clean or None, room["id"], mine),
+        )
+        db.commit()
 
 
 def skip_word(db, room, player, violation=False):
@@ -380,6 +529,7 @@ def _turn_summary(db, room_id, st):
         "guessed": [r["text"] for r in rows if r["kind"] == "guessed"],
         "skipped": sum(1 for r in rows if r["kind"] == "skipped"),
         "violations": sum(1 for r in rows if r["kind"] == "violation"),
+        "held": sum(1 for r in rows if r["kind"] == "held"),
         "points": sum(r["points"] for r in rows),
     }
 
@@ -395,20 +545,16 @@ def _end_turn(db, room, reason):
     )
     teams_count = db.execute("SELECT COUNT(*) AS c FROM hat_teams WHERE room_id = ?", (room["id"],)).fetchone()["c"]
     next_team = (st["current_team"] + 1) % max(teams_count, 1)
+    # PHASE_TURN_RESULT: everyone sees the turn's outcome on a dedicated
+    # screen; the host's "Далее" decides whether the next stop is another
+    # turn (advance) or the round's overall results (also advance, gated on
+    # words_in_hat below).
     db.execute(
-        "UPDATE hat_state SET last_turn_json = ?, current_word_id = NULL, turn_started_at = NULL WHERE room_id = ?",
-        (json.dumps(summary, ensure_ascii=False), room["id"]),
+        """UPDATE hat_state SET phase = ?, last_turn_json = ?, current_team = ?,
+           explainer_id = NULL, guesser_id = NULL, current_word_id = NULL, turn_started_at = NULL WHERE room_id = ?""",
+        (PHASE_TURN_RESULT, json.dumps(summary, ensure_ascii=False), next_team, room["id"]),
     )
     db.commit()
-    if not words_in_hat(db, room["id"]):
-        # the hat is empty: the round is over; the next round starts with the next team
-        db.execute(
-            "UPDATE hat_state SET phase = ?, current_team = ?, explainer_id = NULL WHERE room_id = ?",
-            (PHASE_ROUND_RESULT, next_team, room["id"]),
-        )
-        db.commit()
-    else:
-        _prepare_turn(db, room, next_team)
 
 
 def skip_turn(db, room):

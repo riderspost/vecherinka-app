@@ -277,6 +277,7 @@ CREATE TABLE IF NOT EXISTS hat_state (
   turn_number INTEGER NOT NULL DEFAULT 0,
   current_team INTEGER NOT NULL DEFAULT 0,
   explainer_id TEXT,
+  guesser_id TEXT,
   current_word_id TEXT,
   turn_started_at REAL,
   last_turn_json TEXT
@@ -289,7 +290,9 @@ CREATE TABLE IF NOT EXISTS hat_words (
   room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   author_id TEXT NOT NULL,
   text TEXT NOT NULL,
+  -- hat | guessed | held (set aside in round 1, awaiting the host) | banned (out of the game)
   state TEXT NOT NULL DEFAULT 'hat',
+  review TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -297,6 +300,7 @@ CREATE TABLE IF NOT EXISTS hat_teams (
   room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   team_idx INTEGER NOT NULL,
   turns_played INTEGER NOT NULL DEFAULT 0,
+  name TEXT,
   PRIMARY KEY (room_id, team_idx)
 );
 
@@ -319,7 +323,17 @@ CREATE TABLE IF NOT EXISTS hat_events (
   word_id TEXT,
   kind TEXT NOT NULL,            -- guessed | skipped | violation
   points INTEGER NOT NULL,
+  note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Votes of the other teams that the word was explained with a violation.
+CREATE TABLE IF NOT EXISTS hat_votes (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  turn_number INTEGER NOT NULL,
+  word_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  PRIMARY KEY (room_id, turn_number, word_id, player_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_hat_words_room ON hat_words(room_id);
