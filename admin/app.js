@@ -1422,7 +1422,12 @@ const MIRAGE_STATUS_TEXT = { review: "на проверке", active: "в игр
 
 async function refreshMirageCards() {
   const cards = await api("/mirage/cards");
-  const filter = document.getElementById("mirage-filter").value;
+  const filterEl = document.getElementById("mirage-filter");
+  // on the first look, if nothing waits for review, show the cards that are in the game instead of an empty list
+  if (!filterEl.dataset.touched && filterEl.value === "review" && !cards.some((c) => c.status === "review")) {
+    filterEl.value = "active";
+  }
+  const filter = filterEl.value;
   const shown = filter === "all" ? cards : cards.filter((c) => c.status === filter);
   document.getElementById("mirage-count").textContent =
     `Показано ${shown.length} из ${cards.length}. В игре: ${cards.filter((c) => c.status === "active").length}`;
@@ -1458,7 +1463,10 @@ async function refreshMirageCards() {
 
 function setupMirageCards() {
   const errorEl = document.getElementById("mirage-error");
-  document.getElementById("mirage-filter").addEventListener("change", refreshMirageCards);
+  document.getElementById("mirage-filter").addEventListener("change", (e) => {
+    e.target.dataset.touched = "1";
+    refreshMirageCards();
+  });
   document.getElementById("mirage-upload-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     errorEl.textContent = "";
