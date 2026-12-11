@@ -1472,7 +1472,32 @@ function setupMirageCards() {
     errorEl.textContent = "";
     const form = e.target;
     try {
-      await api("/mirage/cards", { method: "POST", body: new FormData(form) });
+      // many pictures at once do not fit into one request (the server answers 413), so send them in small batches
+      const files = [...form.querySelector('input[type="file"]').files];
+      const source = form.querySelector("select").value;
+      const batches = [];
+      let cur = [];
+      let size = 0;
+      for (const f of files) {
+        if (cur.length && (size + f.size > 700000 || cur.length >= 8)) {
+          batches.push(cur);
+          cur = [];
+          size = 0;
+        }
+        cur.push(f);
+        size += f.size;
+      }
+      if (cur.length) batches.push(cur);
+      let done = 0;
+      for (const batch of batches) {
+        const fd = new FormData();
+        batch.forEach((f) => fd.append("files", f));
+        fd.append("source", source);
+        errorEl.textContent = `Загружаем… ${done} из ${files.length}`;
+        await api("/mirage/cards", { method: "POST", body: fd });
+        done += batch.length;
+      }
+      errorEl.textContent = files.length ? `Загружено: ${done}` : "";
       form.reset();
       document.getElementById("mirage-filter").value = "review";
       await refreshMirageCards();
