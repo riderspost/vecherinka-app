@@ -143,6 +143,7 @@ async function renderDashboard() {
       <button class="tab-btn active" data-target="prompts">Продолжи предложение</button>
       <button class="tab-btn" data-target="fanty">Фанты</button>
       <button class="tab-btn" data-target="reverse">Наоборот</button>
+      <button class="tab-btn" data-target="mirage">Миражи</button>
       <button class="tab-btn" data-target="users">Пользователи</button>
       <button class="tab-btn" data-target="rooms">Комнаты</button>
     </div>
@@ -363,6 +364,33 @@ async function renderDashboard() {
       </div>
     </div>
 
+    <div id="section-mirage" style="display:none">
+      <div class="card">
+        <h2 style="margin-top:0">Колода «Миражей»</h2>
+        <p class="hint">В игру попадают только карты со статусом «в игре». Новые загруженные карты ждут здесь проверки.</p>
+        <form id="mirage-upload-form" class="row-actions" style="gap:10px;flex-wrap:wrap;align-items:center">
+          <input type="file" name="files" accept="image/png,image/jpeg,image/webp" multiple required />
+          <select name="source">
+            <option value="ai">сделано ИИ</option>
+            <option value="free">свободная лицензия</option>
+            <option value="own">наша</option>
+          </select>
+          <button type="submit" class="btn">Загрузить</button>
+        </form>
+        <div class="error-box" id="mirage-error"></div>
+        <div class="filter-row" style="margin:12px 0">
+          <select id="mirage-filter" class="filter-input">
+            <option value="review">на проверке</option>
+            <option value="active">в игре</option>
+            <option value="rejected">отклонено</option>
+            <option value="all">все</option>
+          </select>
+          <span class="prompt-count" id="mirage-count"></span>
+        </div>
+        <div id="mirage-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px"></div>
+      </div>
+    </div>
+
     <div id="section-users" style="display:none">
       <div class="card">
         <h2 style="margin-top:0">Зарегистрированные пользователи</h2>
@@ -391,6 +419,7 @@ async function renderDashboard() {
     prompts: document.getElementById("section-prompts"),
     fanty: document.getElementById("section-fanty"),
     reverse: document.getElementById("section-reverse"),
+    mirage: document.getElementById("section-mirage"),
     users: document.getElementById("section-users"),
     rooms: document.getElementById("section-rooms"),
   });
@@ -957,6 +986,7 @@ async function renderDashboard() {
   await refreshReverseBlocks();
   await refreshUsers();
   await refreshRooms();
+  setupMirageCards();
 }
 
 function wireFilterInputs(idPrefix, ids, onChange) {
@@ -1384,6 +1414,65 @@ function refreshReverseBlocksTable() {
     startEditingReverseBlock,
     refreshReverseBlocks
   );
+}
+
+// ---- Mirage cards ----
+
+const MIRAGE_STATUS_TEXT = { review: "на проверке", active: "в игре", rejected: "отклонено" };
+
+async function refreshMirageCards() {
+  const cards = await api("/mirage/cards");
+  const filter = document.getElementById("mirage-filter").value;
+  const shown = filter === "all" ? cards : cards.filter((c) => c.status === filter);
+  document.getElementById("mirage-count").textContent =
+    `Показано ${shown.length} из ${cards.length}. В игре: ${cards.filter((c) => c.status === "active").length}`;
+  const grid = document.getElementById("mirage-grid");
+  grid.innerHTML = shown
+    .map(
+      (c) => `<div style="background:#fff1;border-radius:10px;padding:6px;text-align:center">
+        <img src="${escapeHtml(c.url)}" alt="" style="width:100%;aspect-ratio:5/7;object-fit:cover;border-radius:8px;background:#000" />
+        <div class="hint" style="margin:4px 0">${MIRAGE_STATUS_TEXT[c.status]}${c.source ? " · " + escapeHtml(c.source) : ""}</div>
+        <div class="row-actions" style="justify-content:center;gap:6px">
+          ${c.status !== "active" ? `<button class="btn" data-card="${c.id}" data-status="active">В игру</button>` : ""}
+          ${c.status !== "rejected" ? `<button class="btn secondary" data-card="${c.id}" data-status="rejected">Отклонить</button>` : ""}
+        </div>
+      </div>`
+    )
+    .join("");
+  grid.querySelectorAll("button[data-card]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/mirage/cards/${btn.dataset.card}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: btn.dataset.status }),
+        });
+        await refreshMirageCards();
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function setupMirageCards() {
+  const errorEl = document.getElementById("mirage-error");
+  document.getElementById("mirage-filter").addEventListener("change", refreshMirageCards);
+  document.getElementById("mirage-upload-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorEl.textContent = "";
+    const form = e.target;
+    try {
+      await api("/mirage/cards", { method: "POST", body: new FormData(form) });
+      form.reset();
+      document.getElementById("mirage-filter").value = "review";
+      await refreshMirageCards();
+    } catch (err) {
+      errorEl.textContent = err.message;
+    }
+  });
+  refreshMirageCards();
 }
 
 // ---- Users ----

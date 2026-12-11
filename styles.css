@@ -5719,3 +5719,181 @@ h2, h3 {
 .hat-chip:disabled { cursor: default; }
 .hat-review-sum { margin-top: 10px; text-align: center; font-size: 13px; color: var(--hub-dim); }
 .hat-review-sum b { color: var(--hub-text); }
+
+/* ---------- «Миражи» ---------- */
+
+.mirage-room .mr-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.mirage-room .mr-scores { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.mirage-room .mr-score {
+  position: relative; display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px;
+  background: var(--hub-surface); border: 1.5px solid var(--hub-line); color: var(--hub-text); font-size: 14px;
+}
+.mirage-room .mr-score.teller { border-color: #ffd23f; }
+.mirage-room .mr-score.me b { color: var(--hub-pink); }
+.mirage-room .mr-score i { position: absolute; right: -4px; top: -9px; font-style: normal; font-size: 13px; }
+.mirage-room .mr-av { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; background: var(--hub-bg); font-size: 16px; flex: none; }
+.mirage-room .mr-av .avatar-img { width: 100%; height: 100%; object-fit: cover; }
+.mirage-room .mr-avatars { display: inline-flex; flex-wrap: wrap; gap: 3px; justify-content: center; }
+.mirage-room .mr-avatars .mr-av { width: 24px; height: 24px; font-size: 14px; border: 2px solid #ffd23f; }
+.mirage-room .mr-avatars.tiny .mr-av { width: 18px; height: 18px; font-size: 11px; border-width: 1.5px; }
+
+.mirage-room .mr-clue {
+  margin: 4px 0 10px; padding: 10px 14px; border-radius: 16px; background: var(--hub-surface); border: 1.5px solid var(--hub-line);
+  display: flex; flex-direction: column; gap: 4px; color: var(--hub-text);
+}
+.mirage-room .mr-clue small { color: var(--hub-dim); font-size: 12px; }
+.mirage-room .mr-clue b { font-size: 17px; color: #ffd23f; }
+.mirage-room .mr-play, .mirage-room .mr-rec-del, .mirage-room .mr-rec-start, .mirage-room .mr-rec-stop { padding: 8px 14px; font-size: 14px; }
+.mirage-room .mr-clue-note { margin: 6px 0; padding: 10px 14px; border-radius: 14px; background: rgba(255,255,255,.08); color: var(--hub-text); font-size: 14px; }
+.mirage-room .mr-hint, .mirage-room .mr-deck { text-align: center; font-size: 12.5px; color: var(--hub-dim); margin: 4px 0; }
+.mirage-room .mr-rec { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.mirage-room .mr-rec-dot { color: #ff7a7a; font-weight: 700; font-size: 14px; }
+
+/* your hand: big cards in a row to swipe through */
+.mirage-room .mr-ribbon {
+  display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 8px 20% 10px; margin: 0 -16px;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.mirage-room .mr-ribbon::-webkit-scrollbar { display: none; }
+.mirage-room .mr-card {
+  position: relative; flex: 0 0 58%; max-width: 230px; aspect-ratio: 5 / 7; border-radius: 14px; overflow: hidden;
+  scroll-snap-align: center; border: 3px solid transparent; background: #000; box-shadow: 0 6px 16px rgba(0,0,0,.4); cursor: pointer;
+}
+.mirage-room .mr-card.sel { border-color: #ffd23f; box-shadow: 0 0 0 3px rgba(255,210,63,.35), 0 8px 20px rgba(0,0,0,.5); }
+.mirage-room .mr-card img, .mirage-room .mr-slide img, .mirage-room .mr-thumb img, .mirage-room .mr-mycard img, .mirage-room .mr-img img {
+  width: 100%; height: 100%; object-fit: cover; display: block; user-select: none; -webkit-user-drag: none;
+}
+.mirage-room .mr-num {
+  position: absolute; left: 6px; top: 6px; min-width: 22px; padding: 1px 7px; border-radius: 8px; background: rgba(0,0,0,.65);
+  color: #fff; font-size: 12px; font-weight: 800; text-align: center;
+}
+.mirage-room .mr-zoom {
+  position: absolute; right: 6px; top: 6px; width: 34px; height: 34px; border: 0; border-radius: 50%; background: rgba(0,0,0,.6);
+  color: #fff; font-size: 16px; cursor: pointer;
+}
+.mirage-room .mr-mycard { width: 46%; aspect-ratio: 5 / 7; margin: 10px auto; border-radius: 14px; overflow: hidden; border: 3px solid #ffd23f; }
+
+/* who is still choosing / voting */
+.mirage-room .mr-waits { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; justify-content: center; }
+.mirage-room .mr-wait { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hub-dim); }
+.mirage-room .mr-wait em { font-style: normal; color: #ffb86b; }
+.mirage-room .mr-wait.done em { color: #5dffa7; }
+
+/* the confirmation sheet */
+.mirage-room .mr-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; padding: 16px 18px 22px; display: flex; flex-direction: column; gap: 12px;
+  background: #2a1b52; border-top: 1.5px solid var(--hub-line); border-radius: 22px 22px 0 0; color: var(--hub-text);
+  box-shadow: 0 -10px 30px rgba(0,0,0,.45); max-width: 520px; margin: 0 auto;
+}
+.mirage-room .mr-sheet[hidden] { display: none; }
+.mirage-room .mr-sheet-btns { display: flex; gap: 10px; }
+.mirage-room .mr-sheet-btns .btn { flex: 1; padding: 13px; font-size: 15px; }
+.mirage-room .mr-yes { background: linear-gradient(90deg, var(--hub-pink), var(--hub-orange)); color: #2a1030; border: 0; }
+
+/* voting: strip of every card on the table and a carousel of big ones */
+.mirage-room .mr-strip { display: flex; gap: 6px; justify-content: center; margin: 2px 0 8px; }
+.mirage-room .mr-thumb {
+  position: relative; flex: 1; max-width: 62px; aspect-ratio: 5 / 7; padding: 0; border: 2px solid transparent; border-radius: 8px;
+  background: #000; cursor: pointer; opacity: .65;
+}
+.mirage-room .mr-thumb.on { border-color: #ffd23f; opacity: 1; }
+.mirage-room .mr-thumb img { border-radius: 6px; }
+.mirage-room .mr-thumb .mr-num { left: 2px; top: 2px; font-size: 10px; padding: 0 5px; min-width: 0; }
+.mirage-room .mr-thumb .mr-avatars { position: absolute; left: 0; right: 0; bottom: -10px; }
+.mirage-room .mr-carousel {
+  display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 12px 16% 14px; margin: 8px -16px 4px;
+  scrollbar-width: none;
+}
+.mirage-room .mr-carousel::-webkit-scrollbar { display: none; }
+.mirage-room .mr-slide {
+  position: relative; flex: 0 0 56%; max-width: 220px; aspect-ratio: 5 / 7; border-radius: 16px; overflow: hidden; scroll-snap-align: center;
+  background: #000; box-shadow: 0 8px 20px rgba(0,0,0,.45);
+}
+.mirage-room .mr-slide { border: 3px solid transparent; }
+.mirage-room .mr-slide.cur { border-color: #ffd23f; box-shadow: 0 0 0 3px rgba(255,210,63,.3), 0 8px 20px rgba(0,0,0,.5); }
+.mirage-room .mr-slide.mine img { filter: saturate(.5) brightness(.7); }
+.mirage-room .mr-own {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 6px; text-align: center; font-size: 12.5px; font-weight: 800;
+  color: #fff; background: rgba(0,0,0,.7);
+}
+.mirage-room .mr-chips { position: absolute; right: 6px; bottom: 34px; max-width: 80%; display: flex; justify-content: flex-end; }
+.mirage-room .mr-cta { position: sticky; bottom: 0; z-index: 5; margin-top: 6px; padding: 10px 0 14px; background: linear-gradient(rgba(21,17,46,0), #15112e 35%); }
+
+/* the reveal */
+.mirage-room .mr-reveal { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0 10px; }
+.mirage-room .mr-rcard { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; color: var(--hub-text); }
+.mirage-room .mr-img { position: relative; width: 100%; aspect-ratio: 5 / 7; border-radius: 12px; overflow: hidden; border: 3px solid transparent; background: #000; }
+.mirage-room .mr-rcard:not(.gold) .mr-img img { opacity: .6; }
+.mirage-room .mr-rcard.gold .mr-img { border-color: #ffd23f; box-shadow: 0 0 20px rgba(255,210,63,.6); }
+.mirage-room .mr-owner { font-size: 14px; font-weight: 700; }
+.mirage-room .mr-rcard.gold .mr-owner { color: #ffd23f; }
+.mirage-room .mr-voted small { color: var(--hub-dim); font-size: 11.5px; }
+
+/* the points */
+.mirage-room .mr-points { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 12px; }
+.mirage-room .mr-prow { padding: 10px 12px; border-radius: 16px; background: var(--hub-surface); border: 1.5px solid var(--hub-line); color: var(--hub-text); }
+.mirage-room .mr-prow.me { border-color: var(--hub-pink); }
+.mirage-room .mr-prow-top { display: flex; align-items: center; gap: 10px; }
+.mirage-room .mr-prow-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mirage-room .mr-prow-who small { color: var(--hub-dim); font-size: 12px; }
+.mirage-room .mr-gain { font-size: 20px; font-weight: 900; color: #ffd23f; }
+.mirage-room .mr-bar { display: flex; height: 10px; margin: 8px 0 3px; border-radius: 6px; background: rgba(255,255,255,.1); overflow: hidden; }
+.mirage-room .mr-bar .base { background: linear-gradient(90deg, #8a5cff, #ff5da2); transition: width .6s ease; }
+.mirage-room .mr-bar .add { background: #ffd23f; }
+.mirage-room .mr-total { color: var(--hub-dim); font-size: 11.5px; }
+.mirage-room .mr-trophy { text-align: center; font-size: 64px; margin: 4px 0; }
+
+/* the host's switch in the lobby */
+.mirage-room .mr-toggle {
+  display: flex; align-items: flex-start; gap: 12px; margin: 10px 0; padding: 12px 14px; border-radius: 16px;
+  background: var(--hub-surface); border: 1.5px solid var(--hub-line); color: var(--hub-text); font-size: 15px; font-weight: 700; cursor: pointer;
+}
+.mirage-room .mr-toggle input { width: 22px; height: 22px; margin-top: 2px; accent-color: #ff5da2; flex: none; }
+.mirage-room .mr-toggle small { display: block; margin-top: 2px; color: var(--hub-dim); font-size: 12.5px; font-weight: 500; }
+
+/* «Миражи»: the table while cards are being put down, and the shuffle before voting */
+.mirage-room .mr-table { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 10px; margin: 4px 0; border-radius: 16px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.12); }
+.mirage-room .mr-seat { width: 54px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+.mirage-room .mr-seat small { font-size: 10.5px; color: var(--hub-dim); max-width: 54px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mirage-room .mr-back, .mirage-room .mr-empty { width: 100%; aspect-ratio: 5 / 7; border-radius: 8px; }
+.mirage-room .mr-back { background: repeating-linear-gradient(45deg, #4a2ea8, #4a2ea8 6px, #6d45d6 6px, #6d45d6 12px); border: 2px solid rgba(217,200,255,.4); }
+.mirage-room .mr-empty { border: 2px dashed #7d6fa8; display: grid; place-items: center; font-size: 10px; color: var(--hub-dim); }
+.mirage-room .mr-back.drop { animation: mr-drop .55s cubic-bezier(.2,1.4,.4,1) both; }
+@keyframes mr-drop { 0% { transform: translateY(-50px) scale(1.25) rotate(-12deg); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
+
+.mr-intro { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 20px; background: rgba(21,17,46,.97); transition: opacity .4s; cursor: pointer; }
+.mr-intro.out { opacity: 0; pointer-events: none; }
+.mr-intro-grid { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; max-width: 340px; }
+.mr-intro-cell { width: 28%; min-width: 80px; max-width: 110px; aspect-ratio: 5 / 7; transition: transform .45s ease; }
+.mr-flip { width: 100%; height: 100%; perspective: 600px; }
+.mr-flip-in { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .6s; }
+.mr-flip.on .mr-flip-in { transform: rotateY(180deg); }
+.mr-flip-back, .mr-flip-front { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 9px; overflow: hidden; }
+.mr-flip-back { background: repeating-linear-gradient(45deg, #4a2ea8, #4a2ea8 6px, #6d45d6 6px, #6d45d6 12px); border: 2px solid rgba(217,200,255,.5); }
+.mr-flip-front { transform: rotateY(180deg); background: #000; }
+.mr-flip-front img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mr-intro-cap { text-align: center; font-size: 20px; font-weight: 800; color: #fff; opacity: 0; transition: opacity .4s; text-shadow: 0 3px 16px rgba(255,93,162,.7); }
+.mr-intro-cap.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .mirage-room .mr-back.drop { animation: none; } .mr-flip-in, .mr-intro-cell { transition: none; } }
+
+.lightbox-action { position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%); background: #ffd23f; color: #2a1b52; border: none; border-radius: 999px; padding: 14px 28px; font-size: 16px; font-weight: 800; cursor: pointer; white-space: nowrap; z-index: 2; }
+.lightbox-action[hidden] { display: none; }
+.mirage-room .mr-card .mr-ontable { position: absolute; left: 6px; right: 6px; bottom: 6px; text-align: center; font-size: 11px; font-weight: 800; background: #ffd23f; color: #2a1b52; border-radius: 6px; padding: 2px 0; }
+
+.mr-allvoted { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(21,17,46,.88); transition: opacity .4s; animation: mr-shake .4s; }
+.mr-allvoted.out { opacity: 0; pointer-events: none; }
+.mr-allvoted-t { font-size: 28px; font-weight: 800; color: #fff; text-align: center; padding: 0 20px; text-shadow: 0 4px 18px #ff5da2; animation: mr-pop .5s ease both; }
+@keyframes mr-pop { 0% { transform: scale(.3); opacity: 0; } 70% { transform: scale(1.15); } 100% { transform: none; opacity: 1; } }
+@keyframes mr-shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(4px); } }
+
+/* «Миражи»: voting grid (replaces the carousel) */
+.mirage-room .mr-grid { display: grid; gap: 10px; margin: 8px 0 6px; padding: 2px; }
+.mirage-room .mr-grid.cols2 { grid-template-columns: repeat(2, 1fr); padding: 2px 12px; }
+.mirage-room .mr-grid.cols3 { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mirage-room .mr-grid .mr-slide { flex: none; max-width: none; width: 100%; border-radius: 12px; scroll-snap-align: none; cursor: pointer; }
+.mirage-room .mr-grid.cols3 .mr-slide { border-radius: 10px; border-width: 2px; }
+.mirage-room .mr-grid .mr-chips { bottom: 4px; right: 4px; }
+.mirage-room .mr-grid .mr-own { font-size: 11px; padding: 3px; }
+.mirage-room .mr-grid.cols3 .mr-own { font-size: 9.5px; }
+.mirage-room .mr-grid.cols3 .mr-zoom { width: 24px; height: 24px; font-size: 12px; }
+.mirage-room .mr-grid.cols3 .mr-avatars .mr-av, .mirage-room .mr-grid.cols3 .mr-chips .mr-av { width: 20px; height: 20px; font-size: 12px; }

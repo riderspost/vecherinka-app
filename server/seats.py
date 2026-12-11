@@ -17,12 +17,13 @@ from flask import Blueprint, jsonify, request
 from . import game
 from . import reverse_game as rg
 from . import hat_game as hg
+from . import mirage_game as mg
 from .db import get_db
 from .rooms_common import get_player_or_404, get_room_or_404, players_with_presence
 
 seats_bp = Blueprint("seats", __name__, url_prefix="/api/rooms")
 
-SEAT_GAMES = ("sentence", "reverse", "hat")
+SEAT_GAMES = ("sentence", "reverse", "hat", "mirage")
 MAX_PENDING_CLAIMS = 20
 
 
@@ -44,6 +45,8 @@ def players_word(n):
 def min_players(game_type):
     if game_type == "sentence":
         return game.MIN_PLAYERS
+    if game_type == "mirage":
+        return mg.MIN_PLAYERS
     return hg.MIN_PLAYERS if game_type == "hat" else rg.MIN_PLAYERS
 
 
@@ -202,6 +205,8 @@ def kick_player(code):
     if target["is_host"]:
         return error("Хоста исключить нельзя")
 
+    if room["game_type"] == "mirage" and room["status"] != "lobby":
+        return error("В «Миражах» убрать игрока после начала нельзя")
     if room["game_type"] == "hat" and room["status"] != "lobby":
         st = hg.get_state(db, room["id"])
         if st and st["phase"] != hg.PHASE_WRITING:

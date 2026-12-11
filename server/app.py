@@ -20,6 +20,9 @@ from .fanty_routes import fanty_bp
 from .fanty_seed import seed_fanty_content
 from .reverse_routes import reverse_bp
 from .hat_routes import hat_bp
+from .mirage_routes import mirage_bp
+from .mirage_seed import seed_mirage_cards
+from . import mirage_game as mg
 from . import hat_game as hg
 from .seats import seats_bp
 from .reverse_seed import seed_reverse_blocks
@@ -58,6 +61,7 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(fanty_bp)
 app.register_blueprint(reverse_bp)
 app.register_blueprint(hat_bp)
+app.register_blueprint(mirage_bp)
 app.register_blueprint(seats_bp)
 
 
@@ -88,6 +92,7 @@ with app.app_context():
     seed_prompts(_db)
     seed_fanty_content(_db)
     seed_reverse_blocks(_db)
+    seed_mirage_cards(_db)
     close_db()
 
 
@@ -293,7 +298,7 @@ def join_room(code):
     # such mode, so for them one browser only ever gets one seat per room.
     if (
         not is_display
-        and room["game_type"] in ("sentence", "reverse", "hat")
+        and room["game_type"] in ("sentence", "reverse", "hat", "mirage")
         and device_already_in_room(db, room["id"], device_id)
     ):
         return error("С этого устройства уже есть игрок в этой комнате")
@@ -695,7 +700,7 @@ def spa(_rest=None):
 # that lives next to it (.env, the database, .git, the server code...) is not
 # the browser's business, so it answers 404 instead of being sent.
 PUBLIC_ROOT_FILES = {"index.html", "manifest.json", "sw.js", "styles.css"}
-PUBLIC_DIRS = ("src/", "icons/")
+PUBLIC_DIRS = ("src/", "icons/", "cards/")
 
 
 def is_public_asset(path):

@@ -157,6 +157,11 @@ def delete_room_and_files(db, room):
         for row in chunk_rows:
             filenames.extend(name for name in row if name)
 
+    elif room["game_type"] == "mirage":
+        row = db.execute("SELECT clue_audio FROM mirage_state WHERE room_id = ?", (room["id"],)).fetchone()
+        if row and row["clue_audio"]:
+            filenames.append(row["clue_audio"])
+
     db.execute("DELETE FROM rooms WHERE id = ?", (room["id"],))
     db.commit()
 

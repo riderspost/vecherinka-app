@@ -13,7 +13,8 @@ from . import ai_prompts
 from . import similarity
 from . import fanty_game
 from . import reverse_game
-from .rooms_common import UPLOAD_DIR, ALLOWED_AUDIO_EXT, delete_room_and_files
+from .rooms_common import UPLOAD_DIR, ALLOWED_AUDIO_EXT, delete_room_and_files, resize_and_save_image
+from . import mirage_game
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADMIN_DIR = os.path.join(BASE_DIR, "admin")
@@ -1098,6 +1099,67 @@ def admin_delete_reverse_block(block_id):
     except sqlite3.IntegrityError:
         db.rollback()
         return jsonify({"error": "Нельзя удалить — фразы этого блока уже использовались в игре"}), 400
+    return jsonify({"ok": True})
+
+
+# ---- «Миражи»: the deck of pictures ----
+
+MIRAGE_CARD_SOURCES = ("ai", "free", "own")
+MIRAGE_CARD_STATUSES = ("review", "active", "rejected")
+MIRAGE_CARD_MAX_SIDE = 1000
+
+
+@admin_bp.route("/api/mirage/cards")
+@admin_required
+def admin_list_mirage_cards():
+    db = get_db()
+    rows = db.execute("SELECT id, file, status, source FROM mirage_cards ORDER BY id DESC").fetchall()
+    return jsonify(
+        [
+            {"id": r["id"], "url": mirage_game.card_url(r["file"]), "status": r["status"], "source": r["source"]}
+            for r in rows
+        ]
+    )
+
+
+@admin_bp.route("/api/mirage/cards", methods=["POST"])
+@admin_required
+def admin_add_mirage_cards():
+    """New pictures wait in «на проверке» until somebody approves them."""
+    source = request.form.get("source")
+    if source not in MIRAGE_CARD_SOURCES:
+        source = "own"
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "Выберите картинки"}), 400
+    db = get_db()
+    added = 0
+    for f in files:
+        ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+        if ext not in ("png", "jpg", "jpeg", "webp"):
+            return jsonify({"error": f"«{f.filename}»: нужен PNG, JPG или WebP"}), 400
+        name = f"card_{uuid.uuid4().hex}.webp"
+        resize_and_save_image(f, os.path.join(UPLOAD_DIR, secure_filename(name)), MIRAGE_CARD_MAX_SIDE)
+        db.execute(
+            "INSERT INTO mirage_cards (file, status, source) VALUES (?, 'review', ?)", (f"upload:{name}", source)
+        )
+        added += 1
+    db.commit()
+    return jsonify({"added": added})
+
+
+@admin_bp.route("/api/mirage/cards/<int:card_id>/status", methods=["POST"])
+@admin_required
+def admin_set_mirage_card_status(card_id):
+    data = request.get_json(force=True, silent=True) or {}
+    status = data.get("status")
+    if status not in MIRAGE_CARD_STATUSES:
+        return jsonify({"error": "Неверный статус"}), 400
+    db = get_db()
+    if not db.execute("SELECT 1 FROM mirage_cards WHERE id = ?", (card_id,)).fetchone():
+        return jsonify({"error": "Не найдено"}), 404
+    db.execute("UPDATE mirage_cards SET status = ? WHERE id = ?", (status, card_id))
+    db.commit()
     return jsonify({"ok": True})
 
 

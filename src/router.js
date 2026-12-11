@@ -27,6 +27,12 @@ export function parseRoute(pathname) {
   if (parts[0] === "contact") {
     return { name: "contact" };
   }
+  if (parts[0] === "mirage") {
+    if (parts[1] === "r" && parts[2]) {
+      return { name: "mirageRoom", code: parts[2].toUpperCase() };
+    }
+    return { name: "mirageHome" };
+  }
   if (parts[0] === "hat") {
     if (parts[1] === "r" && parts[2]) {
       return { name: "hatRoom", code: parts[2].toUpperCase() };

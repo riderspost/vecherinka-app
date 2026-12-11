@@ -338,3 +338,51 @@ CREATE TABLE IF NOT EXISTS hat_votes (
 
 CREATE INDEX IF NOT EXISTS idx_hat_words_room ON hat_words(room_id);
 CREATE INDEX IF NOT EXISTS idx_hat_events_room ON hat_events(room_id);
+
+-- Миражи (ассоциации по картинкам)
+
+-- The deck of pictures. Only 'active' cards are ever dealt; new ones wait in
+-- 'review' until somebody has looked at them in the admin panel.
+CREATE TABLE IF NOT EXISTS mirage_cards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file TEXT NOT NULL UNIQUE,       -- path under cards/, e.g. test/test_01.svg
+  status TEXT NOT NULL DEFAULT 'review',   -- review | active | rejected
+  source TEXT,                      -- test | ai | free
+  prompt TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS mirage_state (
+  room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+  -- lobby -> clue -> pick -> vote -> result -> (clue ... | finished)
+  phase TEXT NOT NULL DEFAULT 'lobby',
+  one_room INTEGER NOT NULL DEFAULT 0,   -- everybody sits together: the clue is said aloud
+  round_number INTEGER NOT NULL DEFAULT 0,
+  storyteller_id TEXT,
+  clue_text TEXT,
+  clue_audio TEXT,
+  target_card_id INTEGER,
+  result_json TEXT,
+  game_over INTEGER NOT NULL DEFAULT 0
+);
+
+-- Where every card of this game is right now. pos: draw order in the deck,
+-- or the numbered place on the table.
+CREATE TABLE IF NOT EXISTS mirage_deck (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  card_id INTEGER NOT NULL,
+  state TEXT NOT NULL,             -- deck | hand | table | discard
+  player_id TEXT,                  -- holder (hand) or owner (table)
+  pos INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (room_id, card_id)
+);
+
+CREATE TABLE IF NOT EXISTS mirage_votes (
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  round_number INTEGER NOT NULL,
+  voter_id TEXT NOT NULL,
+  card_id INTEGER NOT NULL,
+  PRIMARY KEY (room_id, round_number, voter_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mirage_deck_room ON mirage_deck(room_id, state);

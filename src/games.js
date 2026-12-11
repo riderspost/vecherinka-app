@@ -53,6 +53,17 @@ export const GAMES = [
     min: 4,
     tone: 4,
   },
+  {
+    id: "mirage",
+    path: "/mirage",
+    roomPath: (code) => `/mirage/r/${code}`,
+    emoji: "🌀",
+    title: "Миражи",
+    desc: "Странные картинки: дайте ассоциацию так, чтобы угадали не все",
+    devices: "own",
+    min: 3,
+    tone: 1,
+  },
 ];
 
 export const DEVICE_LABEL = {

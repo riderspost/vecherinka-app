@@ -167,6 +167,26 @@ function uploadAudio(code, token, kind, blob, index) {
   return request("POST", `/api/reverse/rooms/${code}/${kind}`, form);
 }
 
+export const mirageApi = {
+  createRoom: (payload) => request("POST", "/api/mirage/rooms", payload),
+  settings: (code, token, oneRoom) => request("POST", `/api/mirage/rooms/${code}/settings`, { token, oneRoom }),
+  start: (code, token) => request("POST", `/api/mirage/rooms/${code}/start`, { token }),
+  getState: (code, token) => request("GET", `/api/mirage/rooms/${code}/state?token=${encodeURIComponent(token)}`),
+  clue: (code, token, cardId, text) => request("POST", `/api/mirage/rooms/${code}/clue`, { token, cardId, text }),
+  uploadClue: (code, token, blob) => {
+    const form = new FormData();
+    form.append("token", token);
+    form.append("file", blob, "clue.wav");
+    return request("POST", `/api/mirage/rooms/${code}/upload-clue`, form);
+  },
+  clearClueAudio: (code, token) => request("POST", `/api/mirage/rooms/${code}/clear-clue-audio`, { token }),
+  place: (code, token, cardId) => request("POST", `/api/mirage/rooms/${code}/place`, { token, cardId }),
+  vote: (code, token, cardId) => request("POST", `/api/mirage/rooms/${code}/vote`, { token, cardId }),
+  advance: (code, token, roundNumber) => request("POST", `/api/mirage/rooms/${code}/advance`, { token, roundNumber }),
+  skip: (code, token) => request("POST", `/api/mirage/rooms/${code}/skip`, { token }),
+  end: (code, token) => request("POST", `/api/mirage/rooms/${code}/end`, { token }),
+};
+
 export const hatApi = {
   createRoom: (payload) => request("POST", "/api/hat/rooms", payload),
   start: (code, token) => request("POST", `/api/hat/rooms/${code}/start`, { token }),
