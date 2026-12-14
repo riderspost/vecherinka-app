@@ -28,6 +28,20 @@ PHASE_RECORDING_ORIGINAL = "recording_original"
 PHASE_RECORDING_IMITATION = "recording_imitation"
 PHASE_GUESSING = "guessing"
 PHASE_REVEAL = "reveal"
+# режим «свои фразы»: отгадка записывается голосом, потом голосование
+PHASE_RECORDING_GUESS = "recording_guess"
+PHASE_VOTING = "voting"
+
+MODE_COMPUTER = "computer"
+MODE_OWN = "own"
+MODES = (MODE_COMPUTER, MODE_OWN)
+
+# В режиме «свои фразы» текста нет, поэтому запись режется по времени:
+# куски примерно по 2,5 секунды, а границы сдвигаются к ближайшей паузе.
+TARGET_PIECE_SECONDS = 2.5
+CUT_REACH_SECONDS = 0.6
+OWN_SCORE_GUESSER = 2
+OWN_SCORE_SPEAKER = 1
 
 KIND_ORIGINAL = "original"
 KIND_IMITATION = "imitation"
@@ -120,7 +134,7 @@ def _glue(clips):
     return rate, joined
 
 
-def find_cut(samples, rate, fraction):
+def find_cut(samples, rate, fraction, reach_seconds=None):
     """Where to cut a recording of a phrase into two pieces, as a sample index.
 
     `fraction` is how far into the phrase the cut falls by spoken length. The
@@ -148,7 +162,7 @@ def find_cut(samples, rate, fraction):
     peak = max(env) or 1.0
 
     target = fraction * frames
-    reach = 0.2 * frames
+    reach = 0.2 * frames if reach_seconds is None else max(1.0, reach_seconds * 100)
     first = max(min_piece, int(target - reach))
     last = min(frames - min_piece, int(target + reach))
     if last < first:
@@ -167,6 +181,30 @@ def find_cut(samples, rate, fraction):
     while right + 1 <= last and env[right + 1] <= limit:
         right += 1
     return ((left + right) // 2) * frame + frame // 2
+
+
+def own_piece_count(samples, rate):
+    """How many pieces a recording of someone's own phrase is cut into (2 or more)."""
+    seconds = len(samples) / float(rate)
+    return max(2, int(round(seconds / TARGET_PIECE_SECONDS)))
+
+
+def cut_by_length(samples, rate):
+    """Cuts a recording into pieces of 2-3 seconds, each cut moved to the nearest pause.
+
+    Returns the list of piece sample lists in playing order; gluing them
+    gives back exactly the original take.
+    """
+    parts = own_piece_count(samples, rate)
+    cuts = []
+    for k in range(1, parts):
+        cuts.append(find_cut(samples, rate, k / float(parts), reach_seconds=CUT_REACH_SECONDS))
+    bounds = [0]
+    for c in sorted(cuts):
+        if c > bounds[-1] and c < len(samples):
+            bounds.append(c)
+    bounds.append(len(samples))
+    return [samples[a:b] for a, b in zip(bounds, bounds[1:])]
 
 
 # --- нарезка фразы ---
@@ -245,6 +283,32 @@ def get_active_players(db, room_id):
         "SELECT * FROM players WHERE room_id = ? AND is_display = 0 AND left_at IS NULL ORDER BY joined_at",
         (room_id,),
     ).fetchall()
+
+
+def room_mode(db, room_id):
+    row = db.execute("SELECT reverse_mode FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    return row["reverse_mode"] if row and row["reverse_mode"] in MODES else MODE_COMPUTER
+
+
+def is_own_round(db, rnd):
+    return room_mode(db, rnd["room_id"]) == MODE_OWN
+
+
+def _own_phrase_id(db):
+    """A stand-in phrase row for rounds without a text phrase (rounds need a phrase id)."""
+    row = db.execute("SELECT id FROM reverse_phrases WHERE text = ?", ("(своя фраза)",)).fetchone()
+    if row:
+        return row["id"]
+    block_id = db.execute("INSERT INTO reverse_blocks (status) VALUES ('own')").lastrowid
+    return db.execute(
+        "INSERT INTO reverse_phrases (text, decoys, status, block_id) VALUES (?, '[]', 'own', ?)",
+        ("(своя фраза)", block_id),
+    ).lastrowid
+
+
+def voters_for_round(db, rnd):
+    """Everyone present except the one who guessed (they can't judge themselves)."""
+    return [p for p in get_active_players(db, rnd["room_id"]) if p["id"] != rnd["imitator_id"]]
 
 
 def get_current_round(db, room_id):
@@ -356,7 +420,11 @@ def start_next_round(db, room):
         db.commit()
         return None
     speaker_id, imitator_id = roles_for_round(order, number)
-    phrase, options, correct_index = _pick_phrase_and_options(db, room["id"])
+    if room_mode(db, room["id"]) == MODE_OWN:
+        phrase, options, correct_index, chunks = {"id": _own_phrase_id(db)}, [], 0, []
+    else:
+        phrase, options, correct_index = _pick_phrase_and_options(db, room["id"])
+        chunks = split_chunks(phrase["text"])
     round_id = gen_id()
     db.execute(
         """INSERT INTO reverse_rounds
@@ -373,7 +441,7 @@ def start_next_round(db, room):
             PHASE_RECORDING_ORIGINAL,
             json.dumps(options, ensure_ascii=False),
             correct_index,
-            json.dumps(split_chunks(phrase["text"]), ensure_ascii=False),
+            json.dumps(chunks, ensure_ascii=False),
         ),
     )
     db.execute("UPDATE reverse_state SET round_number = ? WHERE room_id = ?", (number, room["id"]))
@@ -384,7 +452,7 @@ def start_next_round(db, room):
 # --- запись кусков ---
 
 
-def store_original(db, rnd, data, chunks):
+def store_original(db, rnd, data, chunks, own=False):
     """Saves the speaker's single take and cuts it into the pieces the imitator will hear.
 
     The phrase is recorded once; the cut falls near where the text's halves
@@ -393,7 +461,12 @@ def store_original(db, rnd, data, chunks):
     if rnd["original_done"]:
         raise AudioError("Фраза уже записана")
     rate, samples = read_wav(data, MAX_ORIGINAL_SECONDS)
-    if len(chunks) >= 2:
+    if own:
+        pieces = cut_by_length(samples, rate)
+        db.execute(
+            "UPDATE reverse_rounds SET chunks_json = ? WHERE id = ?", (json.dumps([""] * len(pieces)), rnd["id"])
+        )
+    elif len(chunks) >= 2:
         weights = [sum(_syllables(w) for w in c.split()) for c in chunks]
         cut = find_cut(samples, rate, weights[0] / float(sum(weights)))
         pieces = [samples[:cut], samples[cut:]]
@@ -454,9 +527,10 @@ def _finish_kind(db, rnd, kind):
             (whole, whole_reversed, PHASE_RECORDING_IMITATION, rnd["id"]),
         )
     else:
+        next_phase = PHASE_RECORDING_GUESS if is_own_round(db, rnd) else PHASE_GUESSING
         db.execute(
             "UPDATE reverse_rounds SET imitation_file = ?, imitation_back_file = ?, phase = ? WHERE id = ?",
-            (whole, whole_reversed, PHASE_GUESSING, rnd["id"]),
+            (whole, whole_reversed, next_phase, rnd["id"]),
         )
 
 
@@ -499,4 +573,60 @@ def score_and_reveal(db, rnd):
             "UPDATE players SET total_score = total_score + ? WHERE id = ?", (len(correct), rnd["speaker_id"])
         )
     db.execute("UPDATE reverse_rounds SET phase = ? WHERE id = ?", (PHASE_REVEAL, rnd["id"]))
+    db.commit()
+
+
+# --- режим «свои фразы»: отгадка голосом и голосование ---
+
+
+def store_guess(db, rnd, data):
+    """Saves the imitator's spoken guess and opens the vote."""
+    if rnd["guess_file"]:
+        raise AudioError("Отгадка уже записана")
+    rate, samples = read_wav(data, MAX_ORIGINAL_SECONDS)
+    name = f"{uuid.uuid4().hex}_guess.wav"
+    write_wav(os.path.join(UPLOAD_DIR, name), rate, samples)
+    db.execute(
+        "UPDATE reverse_rounds SET guess_file = ?, phase = ? WHERE id = ?", (name, PHASE_VOTING, rnd["id"])
+    )
+    db.commit()
+
+
+def vote_counts(db, rnd):
+    rows = db.execute("SELECT vote FROM reverse_votes WHERE round_id = ?", (rnd["id"],)).fetchall()
+    yes = sum(1 for r in rows if r["vote"])
+    return yes, len(rows) - yes
+
+
+def finish_voting_if_everyone_voted(db, rnd):
+    if rnd["phase"] != PHASE_VOTING:
+        return
+    voters = {p["id"] for p in voters_for_round(db, rnd)}
+    voted = {
+        r["player_id"]
+        for r in db.execute("SELECT player_id FROM reverse_votes WHERE round_id = ?", (rnd["id"],)).fetchall()
+    }
+    if voters and voters.issubset(voted):
+        finish_voting(db, rnd)
+
+
+def finish_voting(db, rnd):
+    """Counts the votes and hands out points, exactly once.
+
+    The guess counts when half of those who voted, or more, are for it (a tie
+    counts as guessed). Nobody voting means nothing is counted. Whoever has not
+    voted by the time the host closes the vote is simply left out.
+    """
+    if rnd["phase"] != PHASE_VOTING:
+        return
+    yes, no = vote_counts(db, rnd)
+    total = yes + no
+    accepted = total > 0 and yes * 2 >= total
+    if accepted:
+        db.execute("UPDATE players SET total_score = total_score + ? WHERE id = ?", (OWN_SCORE_GUESSER, rnd["imitator_id"]))
+        db.execute("UPDATE players SET total_score = total_score + ? WHERE id = ?", (OWN_SCORE_SPEAKER, rnd["speaker_id"]))
+    db.execute(
+        "UPDATE reverse_rounds SET guess_accepted = ?, phase = ? WHERE id = ?",
+        (1 if accepted else 0, PHASE_REVEAL, rnd["id"]),
+    )
     db.commit()

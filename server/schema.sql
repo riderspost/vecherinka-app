@@ -264,6 +264,15 @@ CREATE TABLE IF NOT EXISTS reverse_answers (
   UNIQUE(round_id, player_id)
 );
 
+-- Режим «свои фразы»: голоса за то, чтобы засчитать отгадку (1 — за, 0 — против).
+CREATE TABLE IF NOT EXISTS reverse_votes (
+  id TEXT PRIMARY KEY,
+  round_id TEXT NOT NULL REFERENCES reverse_rounds(id) ON DELETE CASCADE,
+  player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  vote INTEGER NOT NULL,
+  UNIQUE(round_id, player_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_reverse_rounds_room ON reverse_rounds(room_id, round_number);
 CREATE INDEX IF NOT EXISTS idx_reverse_answers_round ON reverse_answers(round_id);
 

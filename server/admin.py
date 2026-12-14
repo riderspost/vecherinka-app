@@ -1029,7 +1029,7 @@ def _phrase_taken_elsewhere(db, texts, block_id=None):
 @admin_required
 def admin_list_reverse_blocks():
     db = get_db()
-    blocks = db.execute("SELECT id, status FROM reverse_blocks ORDER BY id DESC").fetchall()
+    blocks = db.execute("SELECT id, status FROM reverse_blocks WHERE status != 'own' ORDER BY id DESC").fetchall()
     return jsonify([_reverse_block_json(db, b["id"], b["status"]) for b in blocks])
 
 

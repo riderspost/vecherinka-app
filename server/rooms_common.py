@@ -143,7 +143,7 @@ def delete_room_and_files(db, room):
             filenames.append(pending["recording_filename"])
     elif room["game_type"] == "reverse":
         audio_rows = db.execute(
-            "SELECT original_file, reversed_file, imitation_file, imitation_back_file "
+            "SELECT original_file, reversed_file, imitation_file, imitation_back_file, guess_file "
             "FROM reverse_rounds WHERE room_id = ?",
             (room["id"],),
         ).fetchall()

@@ -5897,3 +5897,19 @@ h2, h3 {
 .mirage-room .mr-grid.cols3 .mr-own { font-size: 9.5px; }
 .mirage-room .mr-grid.cols3 .mr-zoom { width: 24px; height: 24px; font-size: 12px; }
 .mirage-room .mr-grid.cols3 .mr-avatars .mr-av, .mirage-room .mr-grid.cols3 .mr-chips .mr-av { width: 20px; height: 20px; font-size: 12px; }
+
+/* Наоборот: голосование и выход с записями */
+.rv-vote-yes.selected { border-color: #6fd48a; background: rgba(111, 212, 138, .22); }
+.rv-vote-no.selected { border-color: #ff8a8a; background: rgba(255, 138, 138, .18); }
+.rv-vote-yes, .rv-vote-no { flex: 1; }
+.rv-sheet-overlay {
+  position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center;
+  padding: 16px; background: rgba(8, 4, 24, .6);
+}
+.rv-sheet {
+  display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px;
+  padding: 18px; border-radius: 18px; background: #2a1b52; border: 1px solid #5a45a8; text-align: center;
+  color: #f5f0ff;
+}
+.rv-sheet b { font-size: 17px; }
+.rv-sheet span { color: #b8a9d9; font-size: 14px; }

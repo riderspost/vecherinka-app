@@ -3,13 +3,15 @@
 import { createPlayButton } from "./audioTools.js";
 import { prepareAudioShare, shareAudioFile, saveAudioFile } from "./audioShare.js";
 
-export function createRecordingPlayer(url, filename) {
+// `options.title` is the heading of the block, `options.text` a caption that
+// goes with the file when it is sent on.
+export function createRecordingPlayer(url, filename, options = {}) {
   const box = document.createElement("div");
   box.className = "rec-player";
 
   const title = document.createElement("span");
   title.className = "rec-player-title";
-  title.textContent = "🎙 Запись выступления";
+  title.textContent = options.title || "🎙 Запись выступления";
   box.appendChild(title);
 
   const row = document.createElement("div");
@@ -21,7 +23,7 @@ export function createRecordingPlayer(url, filename) {
   shareBtn.type = "button";
   shareBtn.className = "btn rec-act-btn";
   shareBtn.textContent = "📤 Отправить";
-  shareBtn.addEventListener("click", () => shareAudioFile(url, filename, prepared));
+  shareBtn.addEventListener("click", () => shareAudioFile(url, filename, prepared, options.text));
   row.appendChild(shareBtn);
 
   const saveBtn = document.createElement("button");

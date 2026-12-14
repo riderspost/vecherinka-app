@@ -22,6 +22,7 @@ let armedKick = { id: null, until: 0 };
 
 export function renderLobbyView(wrap, state, token, code, opts) {
   const { roomPath, gameTitle, showSteps, startGame, notes } = opts;
+  const stepsTotal = opts.stepsTotal || 3;
   const shareUrl = `${window.location.origin}${roomPath}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=0&data=${encodeURIComponent(shareUrl)}`;
   const isDisplay = state.me.isDisplay;
@@ -33,10 +34,10 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   const root = document.createElement("div");
   root.className = "wz wz-inline";
   root.innerHTML = `
-    ${showSteps && isHost && !isDisplay ? stepsBarHtml(3, 3) : ""}
+    ${showSteps && isHost && !isDisplay ? stepsBarHtml(stepsTotal, stepsTotal) : ""}
     <div class="wz-nav wz-nav-static">
       <b class="wz-title">${isDisplay ? "Присоединяйтесь" : isHost ? "Зовите друзей" : "Комната"}</b>
-      ${showSteps && isHost && !isDisplay ? '<span class="wz-count">шаг 3 из 3</span>' : ""}
+      ${showSteps && isHost && !isDisplay ? `<span class="wz-count">шаг ${stepsTotal} из ${stepsTotal}</span>` : ""}
     </div>
     <div class="wz-invite">
       <img class="wz-qr" src="${qrUrl}" alt="QR-код для входа в комнату" />

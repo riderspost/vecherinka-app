@@ -116,6 +116,10 @@ def init_db():
         db, "reverse_phrases", "block_id", "block_id INTEGER REFERENCES reverse_blocks(id) ON DELETE CASCADE"
     )
     db.execute("CREATE INDEX IF NOT EXISTS idx_reverse_phrases_block ON reverse_phrases(block_id)")
+    # «Наоборот»: 'computer' — фразу загадывает компьютер, 'own' — игроки загадывают голосом сами
+    _ensure_column(db, "rooms", "reverse_mode", "reverse_mode TEXT NOT NULL DEFAULT 'computer'")
+    _ensure_column(db, "reverse_rounds", "guess_file", "guess_file TEXT")
+    _ensure_column(db, "reverse_rounds", "guess_accepted", "guess_accepted INTEGER")
     _migrate_reverse_phrases_to_blocks(db)
     _ensure_column(db, "users", "is_tester", "is_tester INTEGER NOT NULL DEFAULT 0")
     # A paid account may create the games that are not free ("Флирт+" fanty).

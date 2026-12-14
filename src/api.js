@@ -212,6 +212,8 @@ export const reverseApi = {
     request("GET", `/api/reverse/rooms/${code}/state?token=${encodeURIComponent(token)}`),
   uploadOriginal: (code, token, blob) => uploadAudio(code, token, "original", blob),
   uploadImitation: (code, token, blob, index) => uploadAudio(code, token, "imitation", blob, index),
+  uploadGuess: (code, token, blob) => uploadAudio(code, token, "guess", blob),
+  vote: (code, token, accept) => request("POST", `/api/reverse/rooms/${code}/vote`, { token, accept }),
   answer: (code, token, optionIndex) =>
     request("POST", `/api/reverse/rooms/${code}/answer`, { token, optionIndex }),
   reveal: (code, token) => request("POST", `/api/reverse/rooms/${code}/reveal`, { token }),
