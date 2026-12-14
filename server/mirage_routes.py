@@ -16,6 +16,7 @@ from .rooms_common import (
     get_room_or_404,
     pending_claims,
     player_public,
+    save_fixed_size_webp,
     players_with_presence,
     touch_player,
 )
@@ -23,6 +24,15 @@ from .rooms_common import (
 mirage_bp = Blueprint("mirage", __name__, url_prefix="/api/mirage")
 
 MAX_CLUE_AUDIO_BYTES = 2 * 1024 * 1024
+
+# A picture suggested by a player is saved at exactly this size (5:7, like every card).
+CARD_WIDTH = 750
+CARD_HEIGHT = 1050
+CARD_THUMB_WIDTH = 240
+CARD_THUMB_HEIGHT = 336
+MAX_CARD_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_PENDING_PER_USER = 5
+CARD_UPLOAD_EXT = {"jpg", "jpeg", "png", "webp"}
 
 
 def error(message, status=400):
@@ -277,3 +287,111 @@ def state(code):
         return err
     touch_player(db, player)
     return jsonify(_build_state(db, room, player))
+
+
+# ---- pictures suggested by players ----
+
+
+def _remove_upload(name):
+    if name:
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, secure_filename(name)))
+        except OSError:
+            pass
+
+
+@mirage_bp.route("/cards/submit", methods=["POST"])
+def submit_card():
+    """A signed-in player suggests a picture. It waits in «на проверке» until the admin looks at it."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return error("Предлагать картинки могут только вошедшие в аккаунт", 401)
+    if request.form.get("confirmed") != "1":
+        return error("Подтвердите, что картинка подходит")
+    file = request.files.get("file")
+    if not file or not file.filename:
+        return error("Выберите картинку")
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext not in CARD_UPLOAD_EXT:
+        return error("Нужен файл JPG, PNG или WebP")
+    if request.content_length and request.content_length > MAX_CARD_UPLOAD_BYTES + 100_000:
+        return error("Картинка больше 10 МБ")
+
+    db = get_db()
+    waiting = db.execute(
+        "SELECT COUNT(*) AS n FROM mirage_cards WHERE created_by_user_id = ? AND status = 'review'", (user_id,)
+    ).fetchone()["n"]
+    if waiting >= MAX_PENDING_PER_USER:
+        return error(f"На проверке уже {MAX_PENDING_PER_USER} ваших картинок. Дождитесь решения или отзовите одну")
+
+    name = f"card_{uuid.uuid4().hex}.webp"
+    thumb = f"{name[:-5]}_t.webp"
+    dest = os.path.join(UPLOAD_DIR, name)
+    thumb_dest = os.path.join(UPLOAD_DIR, thumb)
+    try:
+        save_fixed_size_webp(file, dest, CARD_WIDTH, CARD_HEIGHT)
+        with open(dest, "rb") as saved:
+            save_fixed_size_webp(saved, thumb_dest, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT, quality=75)
+    except ValueError as e:
+        _remove_upload(name)
+        _remove_upload(thumb)
+        return error(str(e))
+    cur = db.execute(
+        "INSERT INTO mirage_cards (file, status, source, created_by_user_id, thumb) VALUES (?, 'review', 'user', ?, ?)",
+        (f"upload:{name}", user_id, thumb),
+    )
+    db.commit()
+    return jsonify({"ok": True, "id": cur.lastrowid})
+
+
+@mirage_bp.route("/my-cards")
+def my_cards():
+    """The pictures the signed-in player has suggested, newest first, with what became of each."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return error("Нужно войти в аккаунт", 401)
+    db = get_db()
+    rows = db.execute(
+        """SELECT id, file, status, thumb, created_at, reviewed_at, reject_reason
+           FROM mirage_cards WHERE created_by_user_id = ? ORDER BY id DESC""",
+        (user_id,),
+    ).fetchall()
+    status_name = {"active": "approved", "review": "pending", "rejected": "rejected"}
+    items = []
+    for r in rows:
+        url = mg.card_url(r["file"])
+        items.append(
+            {
+                "id": r["id"],
+                "type": "image",
+                "status": status_name.get(r["status"], "pending"),
+                "url": url,
+                "thumbUrl": f"/uploads/{r['thumb']}" if r["thumb"] else url,
+                "createdAt": r["created_at"],
+                "reviewedAt": r["reviewed_at"],
+                "rejectReason": r["reject_reason"],
+            }
+        )
+    return jsonify({"items": items})
+
+
+@mirage_bp.route("/my-cards/<int:card_id>", methods=["DELETE"])
+def withdraw_card(card_id):
+    """The author takes back a picture that nobody has looked at yet."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return error("Нужно войти в аккаунт", 401)
+    db = get_db()
+    row = db.execute(
+        "SELECT * FROM mirage_cards WHERE id = ? AND created_by_user_id = ?", (card_id, user_id)
+    ).fetchone()
+    if not row:
+        return error("Картинка не найдена", 404)
+    if row["status"] != "review":
+        return error("Эта картинка уже проверена, отозвать её нельзя")
+    db.execute("DELETE FROM mirage_cards WHERE id = ?", (card_id,))
+    db.commit()
+    if row["file"].startswith("upload:"):
+        _remove_upload(row["file"][len("upload:"):])
+    _remove_upload(row["thumb"])
+    return jsonify({"ok": True})

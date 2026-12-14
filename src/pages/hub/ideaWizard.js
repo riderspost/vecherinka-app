@@ -2,6 +2,7 @@ import { fantyApi } from "../../api.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
 import { openBottomSheet } from "../../swipeSheet.js";
+import { openMirageImageWizard } from "./mirageImageWizard.js";
 import { LOCATIONS, MOOD_CATEGORIES, ATTRIBUTES, locationLabel, categoryLabel } from "../fanty/constants.js";
 
 // "Предложить идею" as a wizard with one question per screen. Which screens
@@ -164,7 +165,7 @@ export function openIdeaWizard(container, { onExit }) {
 
   const STEP = {
     type(body) {
-      question(body, "Что вы придумали?", "Администратор проверит идею, и если она подходит, добавит в игру «Фанты».");
+      question(body, "Что вы придумали?", "Администратор проверит идею, и если она подходит, добавит в игру.");
       const dare = card({ emoji: "🎭", title: "Фант", text: "Действие, которое выполняет игрок" });
       const truth = card({ emoji: "💬", title: "Вопрос", text: "Вопрос, на который отвечают вслух" });
       dare.addEventListener("click", () => {
@@ -175,8 +176,14 @@ export function openIdeaWizard(container, { onExit }) {
         state.type = "truth";
         next();
       });
+      // a picture for «Миражи» has its own steps: choosing the part of the photo, then the check
+      const image = card({ emoji: "🌀", title: "Картинку для Миражей", text: "Странная картинка для ассоциаций" });
+      image.addEventListener("click", () =>
+        openMirageImageWizard(container, { onExit, onBackToType: () => openIdeaWizard(container, { onExit }) })
+      );
       body.appendChild(dare);
       body.appendChild(truth);
+      body.appendChild(image);
     },
 
     text(body) {

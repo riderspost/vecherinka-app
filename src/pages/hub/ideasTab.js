@@ -1,4 +1,4 @@
-import { fantyApi } from "../../api.js";
+import { fantyApi, mirageApi } from "../../api.js";
 import { navigate } from "../../router.js";
 import { escapeHtml } from "../../utils.js";
 import { openIdeaWizard } from "./ideaWizard.js";
@@ -75,8 +75,15 @@ export function renderIdeasTab(shell) {
 
   async function load() {
     const res = await fantyApi.mySubmissions();
-    items = res.items;
-    counts = res.counts || { pending: 0, approved: res.approvedCount || 0, rejected: 0 };
+    let pictures = [];
+    try {
+      pictures = (await mirageApi.myCards()).items;
+    } catch (e) {
+      // the pictures are an extra: the rest of the list still shows
+    }
+    items = [...res.items, ...pictures].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    counts = { pending: 0, approved: 0, rejected: 0 };
+    items.forEach((i) => (counts[i.status] = (counts[i.status] || 0) + 1));
   }
 
   function start() {
@@ -114,7 +121,7 @@ export function renderIdeasTab(shell) {
     view.innerHTML = "";
     const desc = document.createElement("p");
     desc.className = "hub-desc";
-    desc.textContent = "Придумайте свой фант или вопрос для игры «Фанты». Лучшие попадут в игру, а здесь видно, что стало с каждой идеей.";
+    desc.textContent = "Придумайте свой фант, вопрос или картинку для Миражей. Лучшие попадут в игру, а здесь видно, что стало с каждой идеей.";
     view.appendChild(desc);
     if (notice) {
       const note = document.createElement("div");
@@ -126,7 +133,7 @@ export function renderIdeasTab(shell) {
     if (!items.length) {
       const empty = document.createElement("div");
       empty.className = "hub-gate";
-      empty.innerHTML = `<span class="hub-gate-emoji" aria-hidden="true">💡</span><b>Пока пусто</b><p>Придумайте фант или вопрос для игры «Фанты». Одобренные идеи попадают в игру, а здесь будет видно, что стало с каждой.</p>`;
+      empty.innerHTML = `<span class="hub-gate-emoji" aria-hidden="true">💡</span><b>Пока пусто</b><p>Придумайте фант, вопрос или картинку для Миражей. Одобренные идеи попадают в игру, а здесь будет видно, что стало с каждой.</p>`;
       const go = document.createElement("button");
       go.type = "button";
       go.className = "hub-login-btn";
@@ -170,7 +177,14 @@ export function renderIdeasTab(shell) {
     const st = STATUS[item.status] || STATUS.pending;
     const card = document.createElement("div");
     card.className = `idea-card ${st.cls}`;
-    const kindLabel = item.type === "dare" ? (item.kind === "team" ? "Командный фант" : "Фант") : "Вопрос";
+    const isImage = item.type === "image";
+    const kindLabel = isImage
+      ? "Картинка для Миражей"
+      : item.type === "dare"
+        ? item.kind === "team"
+          ? "Командный фант"
+          : "Фант"
+        : "Вопрос";
 
     const events = [`<li><i></i><span>${dateLabel(item.createdAt)}</span> Отправлено на проверку</li>`];
     if (item.status === "approved") events.push(`<li class="ok"><i></i><span>${dateLabel(item.reviewedAt)}</span> Одобрено и добавлено в игру</li>`);
@@ -182,11 +196,15 @@ export function renderIdeasTab(shell) {
     if (item.hasMusic) extras.push("🎵 музыка");
     card.innerHTML = `
       <div class="idea-card-head"><span class="idea-kind">${kindLabel}</span><span class="idea-status ${st.cls}">${st.label}</span></div>
-      <p class="idea-text">${escapeHtml(item.text)}</p>
+      ${
+        isImage
+          ? `<div class="idea-thumb"><img src="${escapeHtml(item.thumbUrl)}" alt="Ваша картинка" loading="lazy" /></div>`
+          : `<p class="idea-text">${escapeHtml(item.text)}</p>`
+      }
       ${extras.length ? `<div class="idea-preview-tags">${extras.map((t) => `<span>${t}</span>`).join("")}</div>` : ""}
       <ul class="idea-timeline">${events.join("")}</ul>
     `;
-    if (item.status === "approved") {
+    if (item.status === "approved" && !isImage) {
       const plays = item.plays || 0;
       const stats = document.createElement("div");
       stats.className = "idea-stats";
@@ -221,7 +239,8 @@ export function renderIdeasTab(shell) {
         }
         withdraw.disabled = true;
         try {
-          await fantyApi.withdrawSubmission(item.type, item.id);
+          if (isImage) await mirageApi.withdrawCard(item.id);
+          else await fantyApi.withdrawSubmission(item.type, item.id);
           await load();
           drawList();
         } catch (e) {

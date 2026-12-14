@@ -1104,7 +1104,7 @@ def admin_delete_reverse_block(block_id):
 
 # ---- «Миражи»: the deck of pictures ----
 
-MIRAGE_CARD_SOURCES = ("ai", "free", "own")
+MIRAGE_CARD_SOURCES = ("ai", "free", "own")  # "user" (a player's own picture) is set by the app, not chosen here
 MIRAGE_CARD_STATUSES = ("review", "active", "rejected")
 MIRAGE_CARD_MAX_SIDE = 1000
 
@@ -1113,10 +1113,21 @@ MIRAGE_CARD_MAX_SIDE = 1000
 @admin_required
 def admin_list_mirage_cards():
     db = get_db()
-    rows = db.execute("SELECT id, file, status, source FROM mirage_cards ORDER BY id DESC").fetchall()
+    rows = db.execute(
+        """SELECT c.id, c.file, c.status, c.source, c.reject_reason, u.name AS author_name, u.email AS author_email
+           FROM mirage_cards c LEFT JOIN users u ON u.id = c.created_by_user_id
+           ORDER BY c.id DESC"""
+    ).fetchall()
     return jsonify(
         [
-            {"id": r["id"], "url": mirage_game.card_url(r["file"]), "status": r["status"], "source": r["source"]}
+            {
+                "id": r["id"],
+                "url": mirage_game.card_url(r["file"]),
+                "status": r["status"],
+                "source": r["source"],
+                "author": (r["author_name"] or r["author_email"] or "") if r["source"] == "user" else None,
+                "rejectReason": r["reject_reason"],
+            }
             for r in rows
         ]
     )
@@ -1158,7 +1169,19 @@ def admin_set_mirage_card_status(card_id):
     db = get_db()
     if not db.execute("SELECT 1 FROM mirage_cards WHERE id = ?", (card_id,)).fetchone():
         return jsonify({"error": "Не найдено"}), 404
-    db.execute("UPDATE mirage_cards SET status = ? WHERE id = ?", (status, card_id))
+    reason = data.get("reason")
+    reason = reason.strip()[:200] if isinstance(reason, str) and reason.strip() else None
+    if status == "rejected":
+        db.execute(
+            "UPDATE mirage_cards SET status = ?, reviewed_at = datetime('now'), reject_reason = ? WHERE id = ?",
+            (status, reason, card_id),
+        )
+    else:
+        reviewed = "NULL" if status == "review" else "datetime('now')"
+        db.execute(
+            f"UPDATE mirage_cards SET status = ?, reviewed_at = {reviewed}, reject_reason = NULL WHERE id = ?",
+            (status, card_id),
+        )
     db.commit()
     return jsonify({"ok": True})
 

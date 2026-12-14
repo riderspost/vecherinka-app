@@ -4,6 +4,7 @@ import { navigate } from "../../router.js";
 import { createAvatarPicker } from "../../avatarPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
+import { openMirageImageWizard } from "../hub/mirageImageWizard.js";
 
 // The same three steps as the other games played from several phones: rules,
 // who you are, then the room (its lobby is the third step).
@@ -32,11 +33,12 @@ const SLIDES = [
   },
 ];
 
-export function renderMirageHome(container) {
+// `notice`: a line to show once on the first step (a thank-you after a suggested picture)
+export function renderMirageHome(container, notice) {
   // The setup always opens on the first step, however it was left last time.
-  showRulesStep();
+  showRulesStep(notice);
 
-  function showRulesStep() {
+  function showRulesStep(notice) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: TOTAL_STEPS,
@@ -96,10 +98,25 @@ export function renderMirageHome(container) {
     skip.textContent = "Пропустить правила";
     skip.addEventListener("click", showWhoStep);
 
+    if (notice) {
+      const note = document.createElement("div");
+      note.className = "wz-success";
+      note.textContent = notice;
+      body.appendChild(note);
+    }
     body.appendChild(track);
     body.appendChild(dots);
     body.appendChild(next);
     body.appendChild(skip);
+
+    const suggest = document.createElement("button");
+    suggest.type = "button";
+    suggest.className = "wz-link";
+    suggest.textContent = "🌀 Предложить свою картинку";
+    suggest.addEventListener("click", () =>
+      openMirageImageWizard(container, { onExit: (done) => renderMirageHome(container, done) })
+    );
+    body.appendChild(suggest);
     setIndex(0);
   }
 

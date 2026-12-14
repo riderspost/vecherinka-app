@@ -185,6 +185,15 @@ export const mirageApi = {
   advance: (code, token, roundNumber) => request("POST", `/api/mirage/rooms/${code}/advance`, { token, roundNumber }),
   skip: (code, token) => request("POST", `/api/mirage/rooms/${code}/skip`, { token }),
   end: (code, token) => request("POST", `/api/mirage/rooms/${code}/end`, { token }),
+  // a player's own picture for the deck: it waits for the admin's decision
+  submitCard: (blob) => {
+    const form = new FormData();
+    form.append("file", blob, "card.jpg");
+    form.append("confirmed", "1");
+    return request("POST", "/api/mirage/cards/submit", form);
+  },
+  myCards: () => request("GET", "/api/mirage/my-cards"),
+  withdrawCard: (id) => request("DELETE", `/api/mirage/my-cards/${id}`),
 };
 
 export const hatApi = {

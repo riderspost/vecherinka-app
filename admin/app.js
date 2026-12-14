@@ -1436,7 +1436,10 @@ async function refreshMirageCards() {
     .map(
       (c) => `<div style="background:#fff1;border-radius:10px;padding:6px;text-align:center">
         <img src="${escapeHtml(c.url)}" alt="" style="width:100%;aspect-ratio:5/7;object-fit:cover;border-radius:8px;background:#000" />
-        <div class="hint" style="margin:4px 0">${MIRAGE_STATUS_TEXT[c.status]}${c.source ? " · " + escapeHtml(c.source) : ""}</div>
+        <div class="hint" style="margin:4px 0">${MIRAGE_STATUS_TEXT[c.status]}${
+          c.source === "user" ? " · от игрока" + (c.author ? ": " + escapeHtml(c.author) : "") : c.source ? " · " + escapeHtml(c.source) : ""
+        }</div>
+        ${c.rejectReason ? `<div class="hint" style="margin:0 0 4px">Причина: ${escapeHtml(c.rejectReason)}</div>` : ""}
         <div class="row-actions" style="justify-content:center;gap:6px">
           ${c.status !== "active" ? `<button class="btn" data-card="${c.id}" data-status="active">В игру</button>` : ""}
           ${c.status !== "rejected" ? `<button class="btn secondary" data-card="${c.id}" data-status="rejected">Отклонить</button>` : ""}
@@ -1446,11 +1449,18 @@ async function refreshMirageCards() {
     .join("");
   grid.querySelectorAll("button[data-card]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      const card = cards.find((c) => String(c.id) === btn.dataset.card);
+      let reason = null;
+      // the author of a player's picture sees the reason in the app
+      if (btn.dataset.status === "rejected" && card && card.source === "user") {
+        reason = prompt("Причина отказа (её увидит автор). Можно оставить пустой:", "");
+        if (reason === null) return;
+      }
       btn.disabled = true;
       try {
         await api(`/mirage/cards/${btn.dataset.card}/status`, {
           method: "POST",
-          body: JSON.stringify({ status: btn.dataset.status }),
+          body: JSON.stringify({ status: btn.dataset.status, reason }),
         });
         await refreshMirageCards();
       } catch (err) {

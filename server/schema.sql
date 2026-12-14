@@ -347,7 +347,7 @@ CREATE TABLE IF NOT EXISTS mirage_cards (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   file TEXT NOT NULL UNIQUE,       -- path under cards/, e.g. test/test_01.svg
   status TEXT NOT NULL DEFAULT 'review',   -- review | active | rejected
-  source TEXT,                      -- test | ai | free
+  source TEXT,                      -- test | ai | free | own | user (suggested by a player)
   prompt TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

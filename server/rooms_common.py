@@ -77,6 +77,31 @@ def resize_and_save_image(file_storage, dest_path, max_dimension, thumb_path=Non
                 f.write(raw)
 
 
+def save_fixed_size_webp(file_storage, dest_path, width, height, quality=85):
+    """Saves an uploaded picture as a WebP of exactly width x height.
+
+    The picture is expected to have the same proportions already (the app
+    cuts it to the frame the player chose). If it does not, the middle of it
+    is taken, so every card is the same shape. Raises ValueError when the
+    file is not a picture. Metadata (camera, place) is not kept.
+    """
+    raw = file_storage.read()
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img = ImageOps.exif_transpose(img)
+        img.load()
+    except Exception as e:
+        raise ValueError("Не удалось открыть картинку") from e
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA" if "transparency" in img.info or img.mode in ("LA", "P") else "RGB")
+    if img.mode == "RGBA":
+        flat = Image.new("RGB", img.size, (255, 255, 255))
+        flat.paste(img, mask=img.getchannel("A"))
+        img = flat
+    img = ImageOps.fit(img, (width, height), Image.LANCZOS, centering=(0.5, 0.5))
+    img.save(dest_path, "WEBP", quality=quality)
+
+
 class RoomError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
