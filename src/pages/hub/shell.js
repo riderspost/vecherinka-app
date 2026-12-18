@@ -1,6 +1,6 @@
 import { navigate } from "../../router.js";
 import { authApi, coinsApi } from "../../api.js";
-import { mountActivePanel } from "../../activeGame.js";
+import { mountGameTab } from "../../activeGame.js";
 import { mountInviteBanner } from "../../inviteBanner.js";
 import { createAvatarElement } from "../../avatarPicker.js";
 import { openAccountSheet } from "../../accountSheet.js";
@@ -58,7 +58,7 @@ function accountButton(session, getBalance) {
 
 // The frame shared by the three home tabs: logo and account chip on top,
 // the tab's content in the middle, the tab bar at the bottom.
-// Над нижним меню висит мини-панель активной игры (если игрок сейчас в игре).
+// В середине нижнего меню появляется круглая кнопка активной игры (если игрок сейчас в игре).
 // Returns { body, sessionPromise }.
 export function mountHubShell(container, activeTab) {
   container.innerHTML = "";
@@ -118,7 +118,7 @@ export function mountHubShell(container, activeTab) {
   root.appendChild(scroll);
   root.appendChild(nav);
   container.appendChild(root);
-  mountActivePanel(root, nav);
+  mountGameTab(nav);
 
   sessionPromise.then((session) => {
     mountInviteBanner(root, nav, session);

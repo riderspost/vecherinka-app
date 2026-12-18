@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request
 
 from . import game
 from . import hat_game as hg
+from . import reverse_game as rg
 from .db import get_db
 from .rooms_common import get_player_or_404, gone_response
 
@@ -58,6 +59,82 @@ def _players(db, room):
     ).fetchone()["n"]
 
 
+def _your_turn(db, room, player):
+    """Ждут ли сейчас именно этого игрока (кнопка игры в меню светится «ваш ход»)."""
+    if _status(room) != "playing":
+        return False
+    rid, pid, kind = room["id"], player["id"], room["game_type"]
+    if kind == "sentence":
+        if room["status"] == "answering":
+            row = db.execute(
+                """SELECT COUNT(*) AS n FROM round_prompts rp
+                   JOIN round_group_members m ON m.group_id = rp.group_id AND m.player_id = ?
+                   WHERE rp.room_id = ? AND rp.round_number = ?
+                     AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.round_prompt_id = rp.id AND s.player_id = ?)""",
+                (pid, rid, room["current_round"], pid),
+            ).fetchone()
+            return row["n"] > 0
+        if room["status"] == "voting":
+            rp, _total = game.current_voting_round_prompt(db, room)
+            if not rp or pid not in game.eligible_voter_ids(db, rid, rp["group_id"]):
+                return False
+            voted = db.execute(
+                "SELECT 1 FROM votes WHERE round_prompt_id = ? AND voter_player_id = ?", (rp["id"], pid)
+            ).fetchone()
+            return not voted
+        return False
+    if kind == "hat":
+        st = db.execute("SELECT phase, explainer_id, guesser_id FROM hat_state WHERE room_id = ?", (rid,)).fetchone()
+        return bool(st and st["phase"] in ("turn_ready", "turn_running") and pid in (st["explainer_id"], st["guesser_id"]))
+    if kind == "mirage":
+        st = db.execute("SELECT phase, storyteller_id, round_number FROM mirage_state WHERE room_id = ?", (rid,)).fetchone()
+        if not st:
+            return False
+        if st["phase"] == "clue":
+            return st["storyteller_id"] == pid
+        if st["phase"] == "pick":
+            if st["storyteller_id"] == pid:
+                return False
+            placed = db.execute(
+                "SELECT 1 FROM mirage_deck WHERE room_id = ? AND state = 'table' AND player_id = ?", (rid, pid)
+            ).fetchone()
+            return not placed
+        if st["phase"] == "vote":
+            if st["storyteller_id"] == pid:
+                return False
+            voted = db.execute(
+                "SELECT 1 FROM mirage_votes WHERE room_id = ? AND round_number = ? AND voter_id = ?",
+                (rid, st["round_number"], pid),
+            ).fetchone()
+            return not voted
+        return False
+    if kind == "reverse":
+        rnd = db.execute(
+            "SELECT * FROM reverse_rounds WHERE room_id = ? ORDER BY round_number DESC LIMIT 1", (rid,)
+        ).fetchone()
+        if not rnd:
+            return False
+        phase = rnd["phase"]
+        if phase == "recording_original":
+            return pid in (rnd["speaker_id"], rnd["imitator_id"])
+        if phase in ("recording_imitation", "recording_guess"):
+            return pid == rnd["imitator_id"]
+        if phase == "voting":
+            if pid not in {p["id"] for p in rg.voters_for_round(db, rnd)}:
+                return False
+            return not db.execute(
+                "SELECT 1 FROM reverse_votes WHERE round_id = ? AND player_id = ?", (rnd["id"], pid)
+            ).fetchone()
+        if phase == "guessing":
+            if pid == rnd["speaker_id"]:
+                return False
+            return not db.execute(
+                "SELECT 1 FROM reverse_answers WHERE round_id = ? AND player_id = ?", (rnd["id"], pid)
+            ).fetchone()
+        return False
+    return False
+
+
 @active_bp.route("/<code>/summary", methods=["GET"])
 def summary(code):
     """Сводка игры для её участника (по токену): что за игра, на каком она этапе, кто ведёт."""
@@ -79,6 +156,7 @@ def summary(code):
             "status": status,
             "isHost": bool(player["is_host"]),
             "playerCount": _players(db, room),
+            "yourTurn": bool(_your_turn(db, room, player)) if status == "playing" else False,
             "round": rnd,
             "totalRounds": total,
             "endReason": room["end_reason"] if "end_reason" in room.keys() else None,

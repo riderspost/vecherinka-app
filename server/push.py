@@ -176,3 +176,17 @@ def unsubscribe():
         db.execute("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?", (endpoint, user["id"]))
         db.commit()
     return jsonify({"ok": True})
+
+
+@push_bp.route("/status", methods=["GET"])
+def status():
+    """Подписано ли это устройство (endpoint) на пуши для текущего человека: нужно переключателю в «Настройках»."""
+    db = get_db()
+    user = get_current_user(db)
+    if not user:
+        return jsonify({"subscribed": False})
+    endpoint = request.args.get("endpoint", "")
+    row = db.execute(
+        "SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND user_id = ?", (endpoint, user["id"])
+    ).fetchone()
+    return jsonify({"subscribed": bool(row)})

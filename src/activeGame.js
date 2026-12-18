@@ -2,7 +2,7 @@
 //
 // Игрок может быть только в одной игре. Какая она, помнит телефон (рядом с токеном игры,
 // без привязки к аккаунту). Отсюда:
-//   - мини-панель «Вернуться» над нижним меню главного экрана;
+//   - круглая кнопка игры в нижнем меню главного экрана;
 //   - шторка при создании новой игры (C1);
 //   - шторка при входе в чужую игру по коду или ссылке (J1).
 // Выйти из старой игры автоматически — по тем же правилам, что и «Выйти из игры» в меню игры:
@@ -258,39 +258,50 @@ export async function confirmJoinOther(targetCode) {
   });
 }
 
-// ---- the mini panel above the bottom menu ----
+// ---- круглая кнопка игры в нижнем меню ----
 
 let pollTimer = null;
 
-// Мини-панель: иконка игры, «Название · раунд N из M», «Код · игроки» и «Вернуться».
-// Вставляется перед bottomEl (нижнее меню) и сама следит за игрой, пока висит на экране.
-export function mountActivePanel(parent, bottomEl) {
+// Как кнопка выглядит в каждом состоянии игры.
+export function tabState(summary) {
+  if (summary.status === "finished") return { kind: "fin", label: "Итоги" };
+  if (summary.status === "lobby") return { kind: "lob", label: "Лобби" };
+  if (summary.yourTurn) return { kind: "turn", label: "Ваш ход" };
+  return { kind: "play", label: "Идёт игра" };
+}
+
+// Пятая кнопка меню: эмодзи игры, подпись состояния, бейдж «ход». Видна только пока есть активная игра.
+// Вставляется в середину нижнего меню nav и сама следит за игрой, пока висит на экране.
+export function mountGameTab(nav) {
   clearInterval(pollTimer);
-  const panel = document.createElement("button");
-  panel.type = "button";
-  panel.className = "active-panel";
-  panel.hidden = true;
-  parent.insertBefore(panel, bottomEl || null);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "hub-tab hub-game-tab";
+  btn.hidden = true;
+  const mid = Math.floor(nav.children.length / 2);
+  nav.insertBefore(btn, nav.children[mid] || null);
 
   function draw(active) {
     if (!active) {
-      panel.hidden = true;
+      btn.hidden = true;
+      nav.classList.remove("has-game");
       return;
     }
     const s = active.summary;
     const game = gameById(s.gameType);
-    const finished = s.status === "finished";
-    const l1 = finished ? `${game.title} · Игра завершена` : [game.title, ...describe(s)].join(" · ");
-    const l2 = finished ? "Итоги" : `Код ${active.code} · ${playersWord(s.playerCount)}`;
-    panel.innerHTML = `<span class="ap-emoji" aria-hidden="true">${game.emoji}</span>
-      <span class="ap-text"><b>${escapeHtml(l1)}</b><small>${escapeHtml(l2)}</small></span>
-      <span class="ap-go">${finished ? "Итоги" : "Вернуться"}</span>`;
-    panel.onclick = () => backToActive(active);
-    panel.hidden = false;
+    const st = tabState(s);
+    btn.className = `hub-tab hub-game-tab is-${st.kind}`;
+    btn.innerHTML = `<span class="hub-game-orb" aria-hidden="true">${game.emoji}${
+      st.kind === "turn" ? '<span class="hub-game-badge">ход</span>' : ""
+    }</span><span class="hub-game-label">${escapeHtml(st.label)}</span>`;
+    btn.setAttribute("aria-label", `${game.title}: ${st.label}. Вернуться в игру`);
+    btn.onclick = () => backToActive(active);
+    btn.hidden = false;
+    nav.classList.add("has-game");
   }
 
   async function refresh() {
-    if (!panel.isConnected) {
+    if (!btn.isConnected) {
       clearInterval(pollTimer);
       return;
     }
@@ -300,5 +311,5 @@ export function mountActivePanel(parent, bottomEl) {
   if (lastKnown && getActive() && getActive().code === lastKnown.code) draw(lastKnown);
   refresh();
   pollTimer = setInterval(refresh, POLL_MS);
-  return panel;
+  return btn;
 }

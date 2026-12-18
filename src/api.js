@@ -294,4 +294,5 @@ export const pushApi = {
   key: () => request("GET", "/api/push/key"),
   subscribe: (subscription) => request("POST", "/api/push/subscribe", subscription),
   unsubscribe: (endpoint) => request("POST", "/api/push/unsubscribe", { endpoint }),
+  status: (endpoint) => request("GET", `/api/push/status?endpoint=${encodeURIComponent(endpoint)}`),
 };

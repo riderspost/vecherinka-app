@@ -46,10 +46,43 @@ export async function enablePush() {
 
 // Разрешение уже есть: тихо привязываем устройство к тому, кто вошёл сейчас
 // (после смены аккаунта на этом телефоне пуши должны идти новому).
-export function syncPush() {
+// Если человек сам выключил уведомления в настройках (подписки в браузере нет), заново не включаем.
+export async function syncPush() {
   if (pushPermission() !== "granted") return;
-  subscribeAndSend().catch(() => {});
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (!(await reg.pushManager.getSubscription())) return;
+    await subscribeAndSend();
+  } catch (e) {
+    // не вышло: попробуем при следующем заходе
+  }
 }
+
+// Есть ли у этого устройства рабочая подписка (в браузере и у нас на сервере).
+export async function pushSubscribed() {
+  if (pushPermission() !== "granted") return false;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return false;
+    const status = await pushApi.status(sub.endpoint);
+    return !!status.subscribed;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Включено ли на сервере (есть ключи); false, если не удалось узнать.
+export async function pushServerEnabled() {
+  try {
+    return !!(await pushApi.key()).enabled;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Выключатель в настройках: отписываем это устройство и в браузере, и у нас. Разрешение браузера остаётся.
+export const disablePush = forgetPush;
 
 // При выходе из аккаунта устройство больше не должно получать его пуши.
 export async function forgetPush() {

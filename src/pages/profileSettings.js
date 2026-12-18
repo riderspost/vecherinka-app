@@ -1,5 +1,6 @@
 import { navigate } from "../router.js";
 import { installRow } from "./hub/install.js";
+import { pushRow } from "./hub/pushRow.js";
 import { shareRow } from "../shareBlock.js";
 
 function row(icon, text, onClick) {
@@ -26,6 +27,7 @@ export function renderSettingsTab(shell) {
   list.className = "hub-list";
   list.appendChild(row("💡", "Идеи", () => navigate("/ideas")));
   list.appendChild(row("🛡️", "Приватность", () => navigate("/settings/privacy")));
+  list.appendChild(pushRow());
   list.appendChild(installRow());
   list.appendChild(shareRow());
   list.appendChild(row("✉️", "Связаться с разработчиком", () => navigate("/contact")));
