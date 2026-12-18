@@ -1,4 +1,4 @@
-import { visibilityPicker } from "../onlineUi.js";
+import { createHowChoice, showHowWePlayStep, chosenVisibility } from "../howWePlay.js";
 import { api, authApi } from "../api.js";
 import { confirmLeaveForCreate } from "../activeGame.js";
 import { saveSession, getDeviceId } from "../storage.js";
@@ -7,7 +7,7 @@ import { createAvatarPicker } from "../avatarPicker.js";
 import { mountWizardFrame } from "../wizard.js";
 import { escapeHtml } from "../utils.js";
 
-const TOTAL_STEPS = 2;
+const TOTAL_STEPS = 3;
 const SLIDES = [
   {
     emoji: "✍️",
@@ -29,6 +29,7 @@ const SLIDES = [
 
 export function renderHome(container) {
   // The setup always opens on the first step, however it was left last time.
+  const how = createHowChoice();
   showRulesStep();
 
   function showRulesStep() {
@@ -99,15 +100,24 @@ export function renderHome(container) {
   }
 
   function finishRules() {
-    showWhoStep();
+    showHowStep();
+  }
+
+  function showHowStep() {
+    showHowWePlayStep(
+      container,
+      how,
+      { current: 2, total: TOTAL_STEPS, onBack: showRulesStep },
+      { onNext: showWhoStep }
+    );
   }
 
   async function showWhoStep() {
     const body = mountWizardFrame(container, {
-      current: 2,
+      current: 3,
       total: TOTAL_STEPS,
       title: "Кто вы",
-      onBack: showRulesStep,
+      onBack: showHowStep,
     });
     const form = document.createElement("div");
     form.className = "wz-form";
@@ -142,8 +152,6 @@ export function renderHome(container) {
     );
     avatarField.appendChild(picker.element);
 
-    // «Кто может зайти»: по коду, только друзья или открытая (из вкладки «Онлайн» открывается сразу «открытая»)
-    const vis = visibilityPicker({ authenticated, initial: new URLSearchParams(window.location.search).get("open") ? "open" : "code" });
     const errorEl = document.createElement("div");
     errorEl.className = "error-msg";
 
@@ -170,7 +178,7 @@ export function renderHome(container) {
           btn.disabled = false;
           return;
         }
-        const res = await api.createRoom({ name, ...avatar, deviceId: getDeviceId(), visibility: vis.getValue() });
+        const res = await api.createRoom({ name, ...avatar, deviceId: getDeviceId(), visibility: chosenVisibility(how) });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/r/${res.code}`);
       } catch (e) {
@@ -181,7 +189,6 @@ export function renderHome(container) {
 
     form.appendChild(nameLabel);
     form.appendChild(avatarField);
-    form.appendChild(vis.element);
     form.appendChild(errorEl);
     form.appendChild(btn);
 

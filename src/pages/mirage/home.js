@@ -1,4 +1,4 @@
-import { visibilityPicker } from "../../onlineUi.js";
+import { createHowChoice, showHowWePlayStep, chosenVisibility } from "../../howWePlay.js";
 import { authApi, mirageApi } from "../../api.js";
 import { confirmLeaveForCreate } from "../../activeGame.js";
 import { saveSession, getDeviceId } from "../../storage.js";
@@ -37,7 +37,8 @@ const SLIDES = [
 // `notice`: a line to show once on the first step (a thank-you after a suggested picture)
 export function renderMirageHome(container, notice) {
   // What was typed on step 2 survives a trip back from step 3.
-  const draft = { name: "", avatar: null, oneRoom: false };
+  const draft = { name: "", avatar: null };
+  const how = createHowChoice();
   // The setup always opens on the first step, however it was left last time.
   showRulesStep(notice);
 
@@ -160,8 +161,6 @@ export function renderMirageHome(container, notice) {
     );
     avatarField.appendChild(picker.element);
 
-    // «Кто может зайти»: по коду, только друзья или открытая (из вкладки «Онлайн» открывается сразу «открытая»)
-    const vis = visibilityPicker({ authenticated, initial: new URLSearchParams(window.location.search).get("open") ? "open" : "code" });
     const errorEl = document.createElement("div");
     errorEl.className = "error-msg";
 
@@ -190,9 +189,8 @@ export function renderMirageHome(container, notice) {
         const res = await mirageApi.createRoom({
           name,
           ...picker.getValue(),
-          oneRoom: draft.oneRoom,
-          visibility: vis.getValue(),
-          deviceId: getDeviceId(),
+          oneRoom: how.together,
+          visibility: chosenVisibility(how),
           deviceId: getDeviceId(),
         });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
@@ -205,7 +203,6 @@ export function renderMirageHome(container, notice) {
 
     form.appendChild(nameLabel);
     form.appendChild(avatarField);
-    if (!draft.oneRoom) form.appendChild(vis.element);
     form.appendChild(errorEl);
     form.appendChild(btn);
 
@@ -225,56 +222,19 @@ export function renderMirageHome(container, notice) {
       form.appendChild(note);
     }
   }
-  // Step 3: how the players sit. It decides how the association is given and
-  // can still be changed in the lobby, before the start.
+  // Step 2: how we play (shared step): together or apart, and who may join.
   function showModeStep() {
-    const body = mountWizardFrame(container, {
-      current: 2,
-      total: TOTAL_STEPS,
-      title: "Как играем",
-      onBack: showRulesStep,
-    });
-    const form = document.createElement("div");
-    form.className = "wz-form";
-    body.appendChild(form);
-
-    const seg = document.createElement("div");
-    seg.className = "mm-seg";
-    form.appendChild(seg);
-    const hint = document.createElement("p");
-    hint.className = "mm-hint";
-    form.appendChild(hint);
-    const modes = [
-      { icon: "🌐", name: "На расстоянии", text: "Каждый у себя: пишем ассоциацию или записываем голосом." },
-      { icon: "🗣", name: "Сидим рядом", text: "Говорим ассоциацию вслух, писать не нужно." },
-    ];
-    function paint() {
-      seg.innerHTML = "";
-      modes.forEach((m, i) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = Number(draft.oneRoom) === i ? "on" : "";
-        b.textContent = `${m.icon} ${m.name}`;
-        b.addEventListener("click", () => {
-          draft.oneRoom = Boolean(i);
-          paint();
-        });
-        seg.appendChild(b);
-      });
-      hint.textContent = modes[Number(draft.oneRoom)].text;
-    }
-    paint();
-
-    const note = document.createElement("p");
-    note.className = "wz-note";
-    note.textContent = "Свой телефон нужен каждому в обоих режимах. Режим можно поменять на экране приглашения.";
-    form.appendChild(note);
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "wz-cta";
-    btn.textContent = "Дальше";
-    btn.addEventListener("click", showWhoStep);
-    form.appendChild(btn);
+    showHowWePlayStep(
+      container,
+      how,
+      { current: 2, total: TOTAL_STEPS, onBack: showRulesStep },
+      {
+        hints: {
+          together: "Сидим рядом: говорим ассоциацию вслух, писать не нужно.",
+          apart: "Каждый у себя: пишем ассоциацию или записываем голосом.",
+        },
+        onNext: showWhoStep,
+      }
+    );
   }
 }

@@ -1,4 +1,4 @@
-import { visibilityPicker } from "../../onlineUi.js";
+import { createHowChoice, showHowWePlayStep, chosenVisibility } from "../../howWePlay.js";
 import { authApi, reverseApi } from "../../api.js";
 import { confirmLeaveForCreate } from "../../activeGame.js";
 import { saveSession, getDeviceId } from "../../storage.js";
@@ -7,9 +7,9 @@ import { createAvatarPicker } from "../../avatarPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
 
-// Four steps: rules, how to play (who makes up the phrases), who you are,
+// Four steps: rules, how we play (together/apart + access), phrases (who makes them up), who you are;
 // then the room (its lobby is the last step).
-const TOTAL_STEPS = 3;
+const TOTAL_STEPS = 4;
 const MODES = [
   { value: "computer", emoji: "🤖", title: "Загадывает компьютер", note: "Фразы из базы, ответ из 4 вариантов" },
   { value: "own", emoji: "✍️", title: "Загадываем сами", note: "Фразу придумывает игрок, ответ вслух, голосование" },
@@ -36,6 +36,7 @@ const SLIDES = [
 export function renderReverseHome(container) {
   // The setup always opens on the first step, however it was left last time.
   let mode = "computer";
+  const how = createHowChoice();
   showRulesStep();
 
   function showRulesStep() {
@@ -88,7 +89,7 @@ export function renderReverseHome(container) {
         setIndex(target);
         track.scrollTo({ left: track.clientWidth * target, behavior: "smooth" });
       } else {
-        showModeStep();
+        showHowStep();
       }
     });
 
@@ -96,7 +97,7 @@ export function renderReverseHome(container) {
     skip.type = "button";
     skip.className = "wz-link";
     skip.textContent = "Пропустить правила";
-    skip.addEventListener("click", showModeStep);
+    skip.addEventListener("click", showHowStep);
 
     body.appendChild(track);
     body.appendChild(dots);
@@ -105,12 +106,21 @@ export function renderReverseHome(container) {
     setIndex(0);
   }
 
+  function showHowStep() {
+    showHowWePlayStep(
+      container,
+      how,
+      { current: 2, total: TOTAL_STEPS, onBack: showRulesStep },
+      { onNext: showModeStep }
+    );
+  }
+
   function showModeStep() {
     const body = mountWizardFrame(container, {
-      current: 2,
+      current: 3,
       total: TOTAL_STEPS,
-      title: "Как играем",
-      onBack: showRulesStep,
+      title: "Фразы",
+      onBack: showHowStep,
     });
     const list = document.createElement("div");
     list.className = "wz-form";
@@ -147,7 +157,7 @@ export function renderReverseHome(container) {
 
   async function showWhoStep() {
     const body = mountWizardFrame(container, {
-      current: 3,
+      current: 4,
       total: TOTAL_STEPS,
       title: "Кто вы",
       onBack: showModeStep,
@@ -185,8 +195,6 @@ export function renderReverseHome(container) {
     );
     avatarField.appendChild(picker.element);
 
-    // «Кто может зайти»: по коду, только друзья или открытая (из вкладки «Онлайн» открывается сразу «открытая»)
-    const vis = visibilityPicker({ authenticated, initial: new URLSearchParams(window.location.search).get("open") ? "open" : "code" });
     const errorEl = document.createElement("div");
     errorEl.className = "error-msg";
 
@@ -213,7 +221,7 @@ export function renderReverseHome(container) {
           btn.disabled = false;
           return;
         }
-        const res = await reverseApi.createRoom({ name, ...avatar, deviceId: getDeviceId(), mode, visibility: vis.getValue() });
+        const res = await reverseApi.createRoom({ name, ...avatar, deviceId: getDeviceId(), mode, visibility: chosenVisibility(how) });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/reverse/r/${res.code}`);
       } catch (e) {
@@ -224,7 +232,6 @@ export function renderReverseHome(container) {
 
     form.appendChild(nameLabel);
     form.appendChild(avatarField);
-    form.appendChild(vis.element);
     form.appendChild(errorEl);
     form.appendChild(btn);
 

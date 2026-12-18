@@ -48,7 +48,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     ${showSteps && isHost && !isDisplay ? stepsBarHtml(stepsTotal, stepsTotal) : ""}
     <div class="wz-nav wz-nav-static">
       <b class="wz-title">${isDisplay ? "Присоединяйтесь" : isHost ? "Зовите друзей" : "Игра"}</b>
-      ${isOpen ? '<span class="on-pill">🌐 открытая</span>' : isFriendsOnly ? '<span class="on-pill">👥 для друзей</span>' : ""}
+      ${isDisplay ? "" : `<span class="on-pill" data-access="${isOpen ? "open" : isFriendsOnly ? "friends" : "code"}">${isOpen ? "🌍 для всех" : isFriendsOnly ? "👥 для друзей" : "🎟 по приглашению"}</span>`}
       ${showSteps && isHost && !isDisplay ? `<span class="wz-count">шаг ${stepsTotal} из ${stepsTotal}</span>` : ""}
     </div>
     <div class="wz-invite">
