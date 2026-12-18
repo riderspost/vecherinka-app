@@ -5962,6 +5962,20 @@ h2, h3 {
   position: absolute; box-sizing: border-box; border: 3px solid #ffd23f; border-radius: 6px;
   box-shadow: 0 0 0 999px rgba(0, 0, 0, .55); cursor: grab; touch-action: none; outline: none;
 }
+.crop--circle .crop-frame { border-radius: 50%; }
+.crop--circle .crop-preview { border-radius: 50%; }
+.crop--circle .crop-handle { right: 6%; bottom: 6%; }
+.avatar-crop-overlay {
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(10, 6, 28, .78);
+}
+.avatar-crop-dialog {
+  width: 100%; max-width: 380px; max-height: 100%; overflow: auto; box-sizing: border-box; padding: 18px 16px 16px;
+  border-radius: 22px; background: var(--hub-surface, #2a1b52); border: 1.5px solid var(--hub-line, #4a3a80); color: var(--hub-text, #fff);
+}
+.avatar-crop-dialog h3 { margin: 0 0 12px; text-align: center; font-size: 18px; }
+.avatar-crop-actions { display: flex; gap: 10px; }
+.avatar-crop-actions button { flex: 1; }
 .crop-frame.is-dragging { cursor: grabbing; }
 .crop-frame:focus-visible { border-color: #fff; }
 .crop-handle {
@@ -6743,12 +6757,35 @@ h2, h3 {
 .hist-empty > span { font-size: 36px; }
 
 /* ---- Друзья в играх: значки, карточка игрока, приглашения ---- */
-.fr-av { position: relative; display: inline-flex; border-radius: 50%; }
-.fr-av.fr-friend { box-shadow: 0 0 0 2px #ffd23f; }
-.fr-av.fr-guest { filter: grayscale(0.85); opacity: 0.8; }
-.fr-mark { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-style: normal; font-size: 10px; font-weight: 800; line-height: 1; border: 2px solid var(--bg, #1a1035); }
-.fr-star { background: #ffd23f; color: #3a2a00; }
-.fr-check { background: #36a8ff; color: #fff; }
+/* Единый значок игрока: .pb-av (обёртка аватарки), .pb-friend (золотая обводка), .pb-mark (звезда / галочка).
+   Обёртка ничего не обрезает, размер значка считается от --pb-size (по умолчанию 30px). */
+.pb-av { --pb-size: 30px; --pb-mark: 15px; --pb-gap: var(--hub-surface, #2a1b52);
+  position: relative; display: inline-grid; place-items: center; flex: none; vertical-align: middle;
+  width: var(--pb-size); height: var(--pb-size); border-radius: 50%; line-height: 1; }
+.pb-av > .avatar-img, .pb-av > .avatar-colored { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.pb-av > .avatar-emoji { line-height: 1; font-size: calc(var(--pb-size) * 0.72); }
+.pb-friend { box-shadow: 0 0 0 2px var(--pb-gap), 0 0 0 4px #ffd23f; }
+.pb-guest { filter: grayscale(0.85); opacity: 0.8; }
+.pb-mark { position: absolute; right: calc(var(--pb-mark) * -0.28); bottom: calc(var(--pb-mark) * -0.28); z-index: 2; display: grid; place-items: center;
+  width: var(--pb-mark); height: var(--pb-mark); border-radius: 50%; font-style: normal; box-sizing: border-box; border: 2px solid var(--pb-gap); }
+.pb-mark svg { width: 70%; height: 70%; display: block; }
+.pb-star { background: #ffd23f; color: #3a2a00; }
+.pb-star svg { fill: currentColor; }
+.pb-check { background: #1b78d0; color: #fff; }
+.pb-check svg { stroke: currentColor; }
+/* контексты: сколько места под аватарку и какого цвета «зазор» вокруг значка */
+.wz-seat-avatar { overflow: visible; }
+.wz-seat-avatar .pb-av { --pb-size: 32px; --pb-mark: 15px; width: 100%; height: 100%; }
+.wz-seat .pb-av { --pb-gap: var(--hub-surface, #2a1b52); }
+.hat-team-avatars > span:has(.pb-av) { overflow: visible; }
+.hat-team-avatars .pb-av { --pb-size: 100%; width: 100%; height: 100%; --pb-mark: 15px; }
+.score-row .pb-av { --pb-size: 30px; --pb-gap: #3a2a63; }
+.pl-room .score-row .pb-av { --pb-gap: var(--hub-surface, #2a1b52); }
+.score-row .sc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 0; }
+.fr-invite-row .pb-av { --pb-size: 40px; --pb-mark: 17px; margin: 3px; }
+.fr-card-av .pb-av { --pb-size: 72px; --pb-mark: 26px; --pb-gap: var(--hub-surface, #2a1b52); margin: 4px; }
+.fr-card-av .pb-av > .avatar-emoji { font-size: 44px; }
+.pb-av .avatar-img { will-change: auto; }
 .fr-tappable { cursor: pointer; }
 .fr-action { display: inline-flex; align-items: center; margin: 0 6px; }
 .fr-action-wide { display: flex; justify-content: center; margin: 12px 0 4px; }
@@ -6758,13 +6795,13 @@ h2, h3 {
 .fr-tag-friend { color: #ffd23f; font-weight: 700; }
 .fr-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 4px; text-align: center; }
 .fr-card-av { font-size: 54px; }
-.fr-card-av .avatar-emoji, .fr-card-av .avatar-img { width: 72px; height: 72px; font-size: 44px; }
+.fr-card-av .avatar-img { width: 100%; height: 100%; }
 .fr-card small { color: var(--text-dim, #b8a9d9); }
 .fr-call { width: 100%; margin: 10px 0 0; padding: 12px; border-radius: 14px; border: 1px solid #ffd23f; background: rgba(255, 210, 63, 0.1); color: #ffe27a; font: inherit; font-weight: 700; cursor: pointer; }
 .fr-invite-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .fr-invite-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
 .fr-invite-row.off { opacity: 0.5; }
-.fr-invite-row .avatar-emoji, .fr-invite-row .avatar-img { width: 40px; height: 40px; font-size: 24px; }
+
 .fr-invite-who { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .fr-invite-who small { color: var(--text-dim, #b8a9d9); }
 .fr-invite-row input { width: 22px; height: 22px; accent-color: #ff5da2; }

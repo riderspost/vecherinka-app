@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./utils.js";
+import { createImageCropper } from "./imageCropper.js";
 
 // An emoji avatar sits on a coloured circle. The colour travels inside the
 // avatar value as "emoji|#rrggbb" (the server only accepts these colours).
@@ -163,8 +164,66 @@ export function createAvatarPicker(initial, takenEmojis) {
     photoNote.hidden = state.avatarType !== "photo";
   }
 
+  // The player picks which round part of the photo becomes the avatar.
+  // Resolves to a square JPEG file, or null when they cancel.
+  function chooseArea(file) {
+    return new Promise((resolve) => {
+      const cropper = createImageCropper({
+        aspect: 1,
+        outWidth: 512,
+        outHeight: 512,
+        shape: "circle",
+        previewWidth: 64,
+        previewLabel: "Так будет в игре:",
+        hint: "Двигайте круг по фото и меняйте его размер.",
+      });
+      const overlay = document.createElement("div");
+      overlay.className = "avatar-crop-overlay";
+      overlay.innerHTML = `<div class="avatar-crop-dialog" role="dialog" aria-modal="true" aria-label="Область фото">
+        <h3>Выберите область фото</h3>
+        <div class="avatar-crop-body"></div>
+        <div class="avatar-crop-actions">
+          <button type="button" class="btn" data-act="cancel">Отмена</button>
+          <button type="button" class="btn btn-primary" data-act="ok">Готово</button>
+        </div></div>`;
+      overlay.querySelector(".avatar-crop-body").appendChild(cropper.element);
+      const ok = overlay.querySelector('[data-act="ok"]');
+      const note = document.createElement("p");
+      note.className = "crop-hint";
+      note.hidden = true;
+      cropper.element.appendChild(note);
+      function close(result) {
+        cropper.destroy();
+        overlay.remove();
+        resolve(result);
+      }
+      overlay.querySelector('[data-act="cancel"]').addEventListener("click", () => close(null));
+      ok.addEventListener("click", async () => {
+        if (!cropper.hasImage()) return;
+        ok.disabled = true;
+        try {
+          const blob = await cropper.getBlob();
+          close(new File([blob], "avatar.jpg", { type: "image/jpeg" }));
+        } catch (e) {
+          ok.disabled = false;
+          note.textContent = e.message;
+          note.hidden = false;
+        }
+      });
+      document.body.appendChild(overlay);
+      cropper.load(file).catch((e) => {
+        note.textContent = e.message;
+        note.hidden = false;
+        ok.disabled = true;
+      });
+    });
+  }
+
   uploadInput.addEventListener("change", async () => {
-    const file = uploadInput.files[0];
+    const picked = uploadInput.files[0];
+    uploadInput.value = "";
+    if (!picked) return;
+    const file = await chooseArea(picked);
     if (!file) return;
     state.uploading = true;
     cam.classList.add("uploading");
@@ -178,7 +237,6 @@ export function createAvatarPicker(initial, takenEmojis) {
     } finally {
       state.uploading = false;
       cam.classList.remove("uploading");
-      uploadInput.value = "";
     }
   });
 

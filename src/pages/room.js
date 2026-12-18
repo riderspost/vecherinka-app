@@ -761,7 +761,7 @@ function leaderboardEl(leaderboard, ctx, final) {
     const medal = RANK_MEDALS[rank];
     const row = document.createElement("div");
     row.className = "score-row" + (medal ? ` score-row-top rank-${rank}` : "");
-    row.innerHTML = `<span class="rank">${medal || rank}</span>${avatarWithBadge(p)}<span>${escapeHtml(
+    row.innerHTML = `<span class="rank">${medal || rank}</span>${avatarWithBadge(p)}<span class="sc-name">${escapeHtml(
       p.name
     )}${leftMark(p)}</span><span class="score-points">${p.totalScore.toFixed(2)}</span>`;
     if (ctx) decorateScoreRow(row, p, ctx, { inline: !!final });

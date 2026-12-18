@@ -19,11 +19,15 @@ export function withRelations(state, list) {
   });
 }
 
+// Единый значок: avatarWithBadge. Обёртка .pb-av ничего не обрезает, размер задаёт контекст (см. styles.css).
+const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6L2.5 9.5l6.6-.8z"/></svg>';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 export function avatarWithBadge(p) {
   const rel = p.relation;
-  if (rel === "friend") return `<span class="fr-av fr-friend">${avatarHtml(p)}<i class="fr-mark fr-star" title="друг">★</i></span>`;
-  if (rel === "account") return `<span class="fr-av">${avatarHtml(p)}<i class="fr-mark fr-check" title="есть аккаунт">✓</i></span>`;
-  if (rel === "guest") return `<span class="fr-av fr-guest">${avatarHtml(p)}</span>`;
+  if (rel === "friend") return `<span class="pb-av pb-friend">${avatarHtml(p)}<i class="pb-mark pb-star" title="друг">${STAR_SVG}</i></span>`;
+  if (rel === "account") return `<span class="pb-av">${avatarHtml(p)}<i class="pb-mark pb-check" title="есть аккаунт">${CHECK_SVG}</i></span>`;
+  if (rel === "guest") return `<span class="pb-av pb-guest">${avatarHtml(p)}</span>`;
   return avatarHtml(p);
 }
 
@@ -286,7 +290,7 @@ export function openInviteSheet({ code, token, gameTitle }) {
         const row = document.createElement("label");
         row.className = "fr-invite-row" + (f.online ? "" : " off");
         const status = f.invited ? "приглашён" : f.online ? "в сети" : "не в сети";
-        row.innerHTML = `<span class="fr-av fr-friend">${avatarHtml(f)}<i class="fr-mark fr-star">★</i></span>
+        row.innerHTML = `<span class="pb-av pb-friend">${avatarHtml(f)}<i class="pb-mark pb-star">${STAR_SVG}</i></span>
           <span class="fr-invite-who"><b>${escapeHtml(f.name)}</b><small>${status}</small></span>`;
         const box = document.createElement("input");
         box.type = "checkbox";

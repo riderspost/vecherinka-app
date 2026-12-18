@@ -20,12 +20,14 @@ export function createImageCropper({
   outWidth = 750,
   outHeight = 1050,
   maxStageHeight = DEFAULT_MAX_STAGE_HEIGHT,
+  shape = "rect", // "circle": the frame and the preview are round (avatars)
   previewWidth = 70,
   previewLabel = "Так будет в игре:",
   hint = "Двигайте прямоугольник по фото и меняйте его размер, как рамку аватарки.",
 } = {}) {
   const root = document.createElement("div");
   root.className = "crop";
+  if (shape === "circle") root.classList.add("crop--circle");
   root.innerHTML = `
     <div class="crop-stage-wrap"><div class="crop-stage" hidden>
       <img class="crop-img" alt="" draggable="false" />
