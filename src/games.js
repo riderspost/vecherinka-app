@@ -4,7 +4,8 @@
 //   id        value of rooms.game_type on the server
 //   path      the game's own start page
 //   roomPath  where an existing room of this game lives
-//   devices   "own": everyone plays on their own phone; "shared": one phone for all
+//   modes     where it is played: "inperson" (all in one room), "remote" (online);
+//             a game can have both and then shows up under both filters
 //   min       the fewest players the game needs
 //   tone      which gradient the tile wears (t1..t4 in styles.css); tones
 //             repeat when there are more games than gradients
@@ -14,9 +15,9 @@ export const GAMES = [
     path: "/sentence",
     roomPath: (code) => `/r/${code}`,
     emoji: "✏️",
-    title: "Продолжи предложение",
+    title: "Панчер",
     desc: "Придумывайте смешные продолжения фраз и голосуйте за лучшие",
-    devices: "own",
+    modes: ["inperson", "remote"],
     min: 4,
     tone: 1,
   },
@@ -25,9 +26,9 @@ export const GAMES = [
     path: "/fanty",
     roomPath: (code) => `/fanty/r/${code}`,
     emoji: "🍾",
-    title: "Фанты",
+    title: "Слабо?!",
     desc: "Крутите бутылочку: правда, действие или командные фанты",
-    devices: "shared",
+    modes: ["inperson"],
     min: 2,
     tone: 2,
   },
@@ -36,9 +37,9 @@ export const GAMES = [
     path: "/reverse",
     roomPath: (code) => `/reverse/r/${code}`,
     emoji: "⏪",
-    title: "Наоборот",
+    title: "Реверс",
     desc: "Фраза звучит задом наперёд. Повторите на слух и узнайте, что загадано",
-    devices: "own",
+    modes: ["inperson", "remote"],
     min: 2,
     tone: 3,
   },
@@ -49,7 +50,7 @@ export const GAMES = [
     emoji: "🎩",
     title: "Шляпа",
     desc: "Слова в шляпе: объясняйте их команде словами, жестами и одним словом",
-    devices: "own",
+    modes: ["inperson"],
     min: 4,
     tone: 4,
   },
@@ -60,15 +61,15 @@ export const GAMES = [
     emoji: "🌀",
     title: "Миражи",
     desc: "Странные картинки: дайте ассоциацию так, чтобы угадали не все",
-    devices: "own",
+    modes: ["inperson", "remote"],
     min: 3,
     tone: 1,
   },
 ];
 
-export const DEVICE_LABEL = {
-  own: "Свои телефоны",
-  shared: "Один телефон",
+export const MODE_LABEL = {
+  inperson: "Вместе",
+  remote: "Удалённо",
 };
 
 export function gameById(id) {

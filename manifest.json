@@ -1,7 +1,7 @@
 {
   "name": "PLYNGER",
   "short_name": "PLYNGER",
-  "description": "Игры для компании: «Продолжи предложение», «Фанты» и «Наоборот»",
+  "description": "Игры для компании: «Панчер», «Слабо?!» и «Реверс»",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

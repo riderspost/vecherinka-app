@@ -7,12 +7,16 @@ from werkzeug.utils import secure_filename
 
 from . import mirage_game as mg
 from .db import get_db
+from . import online
+from .relations import add_relations
 from .rooms_common import (
     ALLOWED_AUDIO_EXT,
     UPLOAD_DIR,
     RoomError,
     create_room_and_host,
     get_player_or_404,
+    gone_response,
+    results_extras,
     get_room_or_404,
     pending_claims,
     player_public,
@@ -50,10 +54,10 @@ def _auth(db, code, token):
     """Returns (room, player, error_response) — exactly one of the last two is set."""
     room = _room_or_404(db, code)
     if not room:
-        return None, None, error("Комната не найдена", 404)
+        return None, None, error("Игра не найдена", 404)
     player = get_player_or_404(db, room["id"], token)
     if not player:
-        return room, None, error("Игрок не найден", 404)
+        return room, None, gone_response(db, room["id"], token) or error("Игрок не найден", 404)
     return room, player, None
 
 
@@ -70,6 +74,8 @@ def create_room():
             data.get("avatarValue"),
             created_by_user_id=session.get("user_id"),
             device_id=data.get("deviceId"),
+            # «сидим рядом» (одна комната, один экран) бывает только по коду
+            visibility=None if data.get("oneRoom") else data.get("visibility"),
         )
     except RoomError as e:
         return error(e.message, e.status)
@@ -162,10 +168,17 @@ def vote(code):
     return _action(code, None, lambda db, room, player, data: mg.vote(db, room, player, _int(data.get("cardId"))))
 
 
+@mirage_bp.route("/rooms/<code>/show-points", methods=["POST"])
+def show_points(code):
+    return _action(
+        code, "host", lambda db, room, player, data: mg.show_points(db, room, _int(data.get("roundNumber")))
+    )
+
+
 @mirage_bp.route("/rooms/<code>/advance", methods=["POST"])
 def advance(code):
     return _action(
-        code, None, lambda db, room, player, data: mg.advance(db, room, _int(data.get("roundNumber")))
+        code, "host", lambda db, room, player, data: mg.advance(db, room, _int(data.get("roundNumber")))
     )
 
 
@@ -176,7 +189,12 @@ def skip(code):
 
 @mirage_bp.route("/rooms/<code>/end", methods=["POST"])
 def end_game(code):
-    return _action(code, "host", lambda db, room, player, data: mg.finish_game(db, room))
+    def run(db, room, player, data):
+        if room["status"] != "playing":
+            raise mg.MirageError("Игра сейчас не идёт")
+        mg.finish_game(db, room, "host")
+
+    return _action(code, "host", run)
 
 
 # ---- what a phone is shown ----
@@ -267,8 +285,15 @@ def _build_state(db, room, player):
     ).fetchall()
     active = [p for p in players if not p["is_display"]]
     state = {
-        "room": {"code": room["code"], "status": room["status"], "deviceMode": room["device_mode"]},
-        "players": players_with_presence(players),
+        "room": {
+            "code": room["code"],
+            "status": room["status"],
+            "deviceMode": room["device_mode"],
+            **online.room_extras(room),
+        },
+        "players": add_relations(
+            db, players_with_presence(players), players, player, with_games=room["visibility"] == "open"
+        ),
         "me": player_public(player),
         "canStart": room["status"] == "lobby" and len(active) >= mg.MIN_PLAYERS,
         "minPlayers": mg.MIN_PLAYERS,
@@ -276,6 +301,7 @@ def _build_state(db, room, player):
     if player["is_host"]:
         state["pendingClaims"] = pending_claims(db, room["id"])
     state["mirage"] = _build_mirage_state(db, room, player)
+    state.update(results_extras(db, room))
     return state
 
 

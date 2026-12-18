@@ -58,7 +58,7 @@ export function renderIdeasTab(shell) {
     gate.innerHTML = `
       <span class="hub-gate-emoji" aria-hidden="true">💡</span>
       <b>Предложите свой фант или вопрос</b>
-      <p>Лучшие идеи попадают в игру «Фанты». Предлагать можно после входа: так вы увидите, что стало с вашим предложением.</p>
+      <p>Лучшие идеи попадают в игру «Слабо?!». Предлагать можно после входа: так вы увидите, что стало с вашим предложением.</p>
     `;
     const login = document.createElement("button");
     login.type = "button";
@@ -187,7 +187,10 @@ export function renderIdeasTab(shell) {
         : "Вопрос";
 
     const events = [`<li><i></i><span>${dateLabel(item.createdAt)}</span> Отправлено на проверку</li>`];
-    if (item.status === "approved") events.push(`<li class="ok"><i></i><span>${dateLabel(item.reviewedAt)}</span> Одобрено и добавлено в игру</li>`);
+    if (item.status === "approved") {
+      const got = item.coins ? ` · 🪙 +${item.coins}` : "";
+      events.push(`<li class="ok"><i></i><span>${dateLabel(item.reviewedAt)}</span> Одобрено и добавлено в игру${got}</li>`);
+    }
     if (item.status === "rejected") events.push(`<li class="no"><i></i><span>${dateLabel(item.reviewedAt)}</span> Отклонено</li>`);
 
     const extras = [];
@@ -202,6 +205,7 @@ export function renderIdeasTab(shell) {
           : `<p class="idea-text">${escapeHtml(item.text)}</p>`
       }
       ${extras.length ? `<div class="idea-preview-tags">${extras.map((t) => `<span>${t}</span>`).join("")}</div>` : ""}
+      ${item.status === "pending" && item.reward ? `<div class="idea-reward">🪙 За одобрение: +${item.reward}</div>` : ""}
       <ul class="idea-timeline">${events.join("")}</ul>
     `;
     if (item.status === "approved" && !isImage) {

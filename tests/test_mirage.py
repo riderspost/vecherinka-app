@@ -255,13 +255,26 @@ def test_nobody_guessed(client):
     assert sum(after.values()) - sum(before.values()) >= 3
 
 
+def test_only_the_host_shows_the_points(client):
+    code, tokens = started(client)
+    teller, others, _ = play_round(client, code, tokens, correct=1)
+    rn = state(client, code, teller)["mirage"]["roundNumber"]
+    assert state(client, code, tokens[1])["mirage"]["result"].get("step", 1) == 1
+    assert post(client, f"/rooms/{code}/show-points", token=tokens[1], roundNumber=rn).status_code == 403
+    assert post(client, f"/rooms/{code}/show-points", token=tokens[0], roundNumber=rn).status_code == 200
+    for t in tokens:
+        assert state(client, code, t)["mirage"]["result"]["step"] == 2
+
+
 def test_next_round_refills_hands_and_passes_the_turn(client):
     code, tokens = started(client)
     teller, others, _ = play_round(client, code, tokens, correct=1)
     first = state(client, code, teller)["mirage"]
-    assert post(client, f"/rooms/{code}/advance", token=others[0], roundNumber=first["roundNumber"]).status_code == 200
+    # only the host moves the game on
+    assert post(client, f"/rooms/{code}/advance", token=tokens[1], roundNumber=first["roundNumber"]).status_code == 403
+    assert post(client, f"/rooms/{code}/advance", token=tokens[0], roundNumber=first["roundNumber"]).status_code == 200
     # pressing it again for the same round changes nothing
-    assert post(client, f"/rooms/{code}/advance", token=others[1], roundNumber=first["roundNumber"]).status_code == 400
+    assert post(client, f"/rooms/{code}/advance", token=tokens[0], roundNumber=first["roundNumber"]).status_code == 400
     for t in tokens:
         st = state(client, code, t)["mirage"]
         assert st["phase"] == "clue" and st["roundNumber"] == first["roundNumber"] + 1

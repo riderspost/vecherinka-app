@@ -102,6 +102,17 @@ def init_db():
     _ensure_column(db, "fanty_dares", "music_original_name", "music_original_name TEXT")
     _ensure_column(db, "fanty_dares", "music_start_seconds", "music_start_seconds INTEGER NOT NULL DEFAULT 0")
     _ensure_column(db, "players", "left_at", "left_at TEXT")
+    # why a player is gone: 'left' (went away themselves) or 'kicked' (the host removed them);
+    # left_in_game = 1 when it happened after the game began (they stay in the results as «вышел»)
+    _ensure_column(db, "players", "left_reason", "left_reason TEXT")
+    _ensure_column(db, "players", "left_in_game", "left_in_game INTEGER NOT NULL DEFAULT 0")
+    # how a game ended early: 'host' (the host ended it) or 'min_players' (too few players were left)
+    _ensure_column(db, "rooms", "end_reason", "end_reason TEXT")
+    # «Шляпа»: a player left a pair and waits for the host to pick a team (ids, comma-separated)
+    _ensure_column(db, "hat_state", "pending_rebalance", "pending_rebalance TEXT")
+    _ensure_column(db, "hat_state", "rebalance_since", "rebalance_since REAL")
+    _ensure_column(db, "hat_teams", "frozen", "frozen INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(db, "hat_members", "origin_team", "origin_team INTEGER")
     _ensure_column(db, "players", "user_id", "user_id TEXT")
     _ensure_column(db, "players", "device_id", "device_id TEXT")
     _ensure_column(db, "players", "last_seen_at", "last_seen_at REAL")
@@ -116,6 +127,10 @@ def init_db():
         db, "reverse_phrases", "block_id", "block_id INTEGER REFERENCES reverse_blocks(id) ON DELETE CASCADE"
     )
     db.execute("CREATE INDEX IF NOT EXISTS idx_reverse_phrases_block ON reverse_phrases(block_id)")
+    # «Наоборот»: 'computer' — фразу загадывает компьютер, 'own' — игроки загадывают голосом сами
+    _ensure_column(db, "rooms", "reverse_mode", "reverse_mode TEXT NOT NULL DEFAULT 'computer'")
+    _ensure_column(db, "reverse_rounds", "guess_file", "guess_file TEXT")
+    _ensure_column(db, "reverse_rounds", "guess_accepted", "guess_accepted INTEGER")
     _migrate_reverse_phrases_to_blocks(db)
     # a picture suggested by a player: who, when it was looked at, why it was refused, a small copy for lists
     _ensure_column(
@@ -127,6 +142,22 @@ def init_db():
     _ensure_column(db, "users", "is_tester", "is_tester INTEGER NOT NULL DEFAULT 0")
     # A paid account may create the games that are not free ("Флирт+" fanty).
     _ensure_column(db, "users", "is_paid", "is_paid INTEGER NOT NULL DEFAULT 0")
+    # согласие с «Правилами и условиями» при регистрации (у старых аккаунтов пусто)
+    _ensure_column(db, "users", "terms_accepted_at", "terms_accepted_at TEXT")
+    # Друзья: когда человек в последний раз был в приложении (unix-время, для «в сети»),
+    # личный постоянный код приглашения в приложение и кто пригласил.
+    _ensure_column(db, "users", "last_seen_at", "last_seen_at REAL")
+    _ensure_column(db, "users", "friend_code", "friend_code TEXT")
+    _ensure_column(db, "users", "invited_by", "invited_by TEXT")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_friend_code ON users(friend_code)")
+    # Онлайн: кто может зайти в игру ('code' по коду, 'friends' друзья ведущего, 'open' открытая,
+    # видна в списке), код игры-реванша и кто может звать человека в игру ('friends' или 'nobody').
+    _ensure_column(db, "rooms", "visibility", "visibility TEXT NOT NULL DEFAULT 'code'")
+    _ensure_column(db, "rooms", "rematch_code", "rematch_code TEXT")
+    _ensure_column(db, "users", "invite_policy", "invite_policy TEXT NOT NULL DEFAULT 'friends'")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_rooms_visibility ON rooms(visibility, status)")
+    # чтобы по user_id быстро находить игры и места человека
+    db.execute("CREATE INDEX IF NOT EXISTS idx_players_user ON players(user_id)")
     _ensure_tester_user(db)
     db.commit()
     db.close()

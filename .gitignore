@@ -9,3 +9,4 @@ uploads/
 .claude/
 .env.*
 !.env.example
+.vapid_key.pem

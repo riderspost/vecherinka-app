@@ -1,13 +1,19 @@
+import { visibilityPicker } from "../../onlineUi.js";
 import { authApi, reverseApi } from "../../api.js";
+import { confirmLeaveForCreate } from "../../activeGame.js";
 import { saveSession, getDeviceId } from "../../storage.js";
 import { navigate } from "../../router.js";
 import { createAvatarPicker } from "../../avatarPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
 
-// The same three steps as "Продолжи предложение": rules, who you are, then
-// the room (its lobby is the third step).
+// Four steps: rules, how to play (who makes up the phrases), who you are,
+// then the room (its lobby is the last step).
 const TOTAL_STEPS = 3;
+const MODES = [
+  { value: "computer", emoji: "🤖", title: "Загадывает компьютер", note: "Фразы из базы, ответ из 4 вариантов" },
+  { value: "own", emoji: "✍️", title: "Загадываем сами", note: "Фразу придумывает игрок, ответ вслух, голосование" },
+];
 const SLIDES = [
   {
     emoji: "🎙",
@@ -23,19 +29,20 @@ const SLIDES = [
   {
     emoji: "🎯",
     title: "Угадайте, что загадали",
-    text: "Повтор переворачивают обратно, и получается похоже на оригинал. Угадал — +1 очко, а тому, кто загадывал, — по очку за каждого угадавшего.",
+    text: "Повтор переворачивают обратно, и получается похоже на оригинал. Дальше выбираем, как угадывать: фразу загадывает компьютер или вы сами. Это на следующем шаге.",
   },
 ];
 
 export function renderReverseHome(container) {
   // The setup always opens on the first step, however it was left last time.
+  let mode = "computer";
   showRulesStep();
 
   function showRulesStep() {
     const body = mountWizardFrame(container, {
       current: 1,
       total: TOTAL_STEPS,
-      title: "Как играем",
+      title: "Правила",
       onBack: () => navigate("/"),
     });
 
@@ -81,7 +88,7 @@ export function renderReverseHome(container) {
         setIndex(target);
         track.scrollTo({ left: track.clientWidth * target, behavior: "smooth" });
       } else {
-        showWhoStep();
+        showModeStep();
       }
     });
 
@@ -89,7 +96,7 @@ export function renderReverseHome(container) {
     skip.type = "button";
     skip.className = "wz-link";
     skip.textContent = "Пропустить правила";
-    skip.addEventListener("click", showWhoStep);
+    skip.addEventListener("click", showModeStep);
 
     body.appendChild(track);
     body.appendChild(dots);
@@ -98,12 +105,52 @@ export function renderReverseHome(container) {
     setIndex(0);
   }
 
-  async function showWhoStep() {
+  function showModeStep() {
     const body = mountWizardFrame(container, {
       current: 2,
       total: TOTAL_STEPS,
-      title: "Кто вы",
+      title: "Как играем",
       onBack: showRulesStep,
+    });
+    const list = document.createElement("div");
+    list.className = "wz-form";
+    const cards = MODES.map((m) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "mood-card";
+      card.innerHTML = `
+        <span class="mood-emoji" style="background:rgba(255,255,255,0.08)" aria-hidden="true">${m.emoji}</span>
+        <span class="mood-text"><b>${escapeHtml(m.title)}</b><small>${escapeHtml(m.note)}</small></span>
+      `;
+      card.addEventListener("click", () => {
+        mode = m.value;
+        cards.forEach((c, i) => c.setAttribute("aria-pressed", String(MODES[i].value === mode)));
+      });
+      list.appendChild(card);
+      return card;
+    });
+    cards.forEach((c, i) => c.setAttribute("aria-pressed", String(MODES[i].value === mode)));
+    body.appendChild(list);
+
+    const note = document.createElement("p");
+    note.className = "wz-note";
+    note.textContent = "Хост выбирает один раз. Потом режим виден в лобби.";
+    body.appendChild(note);
+
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "wz-cta";
+    next.textContent = "Дальше";
+    next.addEventListener("click", showWhoStep);
+    body.appendChild(next);
+  }
+
+  async function showWhoStep() {
+    const body = mountWizardFrame(container, {
+      current: 3,
+      total: TOTAL_STEPS,
+      title: "Кто вы",
+      onBack: showModeStep,
     });
     const form = document.createElement("div");
     form.className = "wz-form";
@@ -138,13 +185,15 @@ export function renderReverseHome(container) {
     );
     avatarField.appendChild(picker.element);
 
+    // «Кто может зайти»: по коду, только друзья или открытая (из вкладки «Онлайн» открывается сразу «открытая»)
+    const vis = visibilityPicker({ authenticated, initial: new URLSearchParams(window.location.search).get("open") ? "open" : "code" });
     const errorEl = document.createElement("div");
     errorEl.className = "error-msg";
 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "wz-cta";
-    btn.textContent = "Создать комнату";
+    btn.textContent = "Создать игру";
     btn.addEventListener("click", async () => {
       const name = nameInput.value.trim();
       if (!name) {
@@ -160,7 +209,11 @@ export function renderReverseHome(container) {
       errorEl.textContent = "";
       try {
         const avatar = picker.getValue();
-        const res = await reverseApi.createRoom({ name, ...avatar, deviceId: getDeviceId() });
+        if (!(await confirmLeaveForCreate("Реверс"))) {
+          btn.disabled = false;
+          return;
+        }
+        const res = await reverseApi.createRoom({ name, ...avatar, deviceId: getDeviceId(), mode, visibility: vis.getValue() });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/reverse/r/${res.code}`);
       } catch (e) {
@@ -171,6 +224,7 @@ export function renderReverseHome(container) {
 
     form.appendChild(nameLabel);
     form.appendChild(avatarField);
+    form.appendChild(vis.element);
     form.appendChild(errorEl);
     form.appendChild(btn);
 
@@ -182,7 +236,7 @@ export function renderReverseHome(container) {
     if (!authenticated) {
       const note = document.createElement("p");
       note.className = "wz-note";
-      note.innerHTML = `<a href="/account">Войдите в аккаунт</a>, и вернуться в комнату можно будет с любого телефона`;
+      note.innerHTML = `<a href="/account">Войдите в аккаунт</a>, и имя с аватаркой подставятся сами`;
       note.querySelector("a").addEventListener("click", (e) => {
         e.preventDefault();
         navigate("/account");

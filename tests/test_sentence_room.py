@@ -221,3 +221,31 @@ def test_discard_deletes_finished_room(client, raw_db):
     # Discarding an already-gone room is a harmless no-op, not an error.
     resp = client.post(f"/api/rooms/{code}/discard", json={"token": host_token})
     assert resp.status_code == 200
+
+
+def test_finished_player_sees_everyones_progress(client):
+    code, tokens = make_room_with_players(client, n=4)
+    host_token = tokens[0][1]
+    client.post(f"/api/rooms/{code}/start", json={"token": host_token})
+
+    # The host answers everything; the others have not started yet.
+    while True:
+        state = client.get(f"/api/rooms/{code}/state?token={host_token}").get_json()
+        current = state["answering"]["currentPrompt"]
+        if current is None:
+            break
+        client.post(
+            f"/api/rooms/{code}/submit",
+            json={"token": host_token, "roundPromptId": current["id"], "answerText": "Ответ"},
+        )
+
+    state = client.get(f"/api/rooms/{code}/state?token={host_token}").get_json()
+    a = state["answering"]
+    assert a["waiting"] is True
+    assert a["myId"] == tokens[0][0]
+    assert len(a["players"]) == 4
+    by_id = {p["playerId"]: p for p in a["players"]}
+    assert by_id[tokens[0][0]]["answered"] == by_id[tokens[0][0]]["total"] > 0
+    assert by_id[tokens[1][0]]["answered"] == 0
+    # only names, avatars and counts, never the answers themselves
+    assert all("text" not in p and "answerText" not in p for p in a["players"])

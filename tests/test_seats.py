@@ -73,7 +73,9 @@ def test_can_kick_while_enough_players_remain(client):
     s = state(client, code, people[0]["token"])
     assert [p["name"] for p in s["players"]] == ["Хост", "И1", "И2", "И3"]
     # the removed player's old session no longer works
-    assert client.get(f"/api/rooms/{code}/state?token={people[4]['token']}").status_code == 404
+    gone = client.get(f"/api/rooms/{code}/state?token={people[4]['token']}")
+    assert gone.status_code == 403
+    assert gone.get_json()["removed"] == "kicked"
     # and now nobody else can go
     assert kick(client, code, people[0]["token"], people[3]["playerId"]).status_code == 400
 

@@ -5,10 +5,13 @@ from flask import Blueprint, request, jsonify, session
 
 from . import hat_game as hg
 from .db import get_db
+from .relations import add_relations
 from .rooms_common import (
     RoomError,
     get_room_or_404,
     get_player_or_404,
+    gone_response,
+    results_extras,
     player_public,
     players_with_presence,
     pending_claims,
@@ -34,10 +37,10 @@ def _auth(db, code, token):
     """Returns (room, player, error_response) — exactly one of the last two is set."""
     room = _room_or_404(db, code)
     if not room:
-        return None, None, error("Комната не найдена", 404)
+        return None, None, error("Игра не найдена", 404)
     player = get_player_or_404(db, room["id"], token)
     if not player:
-        return room, None, error("Игрок не найден", 404)
+        return room, None, gone_response(db, room["id"], token) or error("Игрок не найден", 404)
     return room, player, None
 
 
@@ -162,7 +165,22 @@ def skip_turn(code):
 
 @hat_bp.route("/rooms/<code>/end", methods=["POST"])
 def end_game(code):
-    return _action(code, "host", lambda db, room, player, data: hg.finish_game(db, room))
+    def run(db, room, player, data):
+        if room["status"] != "playing":
+            raise hg.HatError("Игра сейчас не идёт")
+        hg.finish_game(db, room, "host")
+
+    return _action(code, "host", run)
+
+
+@hat_bp.route("/rooms/<code>/rebalance", methods=["POST"])
+def rebalance(code):
+    """The host picks the team for a player who stayed alone when their partner left."""
+    return _action(
+        code,
+        "host",
+        lambda db, room, player, data: hg.rebalance(db, room, data.get("playerId"), data.get("teamIdx")),
+    )
 
 
 # ---- what a phone is shown ----
@@ -170,22 +188,73 @@ def end_game(code):
 
 def _team_view(db, room, teams, scores, st):
     result = []
-    names = {
-        r["team_idx"]: r["name"]
-        for r in db.execute("SELECT team_idx, name FROM hat_teams WHERE room_id = ?", (room["id"],)).fetchall()
+    rows = {
+        r["team_idx"]: r for r in db.execute("SELECT * FROM hat_teams WHERE room_id = ?", (room["id"],)).fetchall()
     }
-    for idx in sorted(teams):
+    for idx in sorted(rows):
         s = scores.get(idx, {"total": 0, "rounds": {}})
+        frozen = bool(rows[idx]["frozen"])
+        if frozen:
+            # a team that fell apart stays in the table with its points, but takes no more turns
+            former = db.execute(
+                """SELECT p.*, m.team_idx FROM hat_members m JOIN players p ON p.id = m.player_id
+                   WHERE m.room_id = ? AND COALESCE(m.origin_team, m.team_idx) = ? ORDER BY m.order_idx""",
+                (room["id"], idx),
+            ).fetchall()
+            people = []
+            for p in former:
+                item = player_public(p)
+                item["left"] = p["left_at"] is not None
+                people.append(item)
+        else:
+            people = [player_public(p) for p in teams.get(idx, [])]
         result.append(
             {
                 "idx": idx,
-                "name": names.get(idx),
-                "players": [player_public(p) for p in teams[idx]],
+                "name": rows[idx]["name"],
+                "players": people,
+                "frozen": frozen,
                 "score": s["total"],
                 "roundScores": {str(k): v for k, v in s["rounds"].items()},
             }
         )
     return result
+
+
+def _rebalance_view(db, room, st, team_view):
+    """For a player left alone in a pair: where the host can move them."""
+    pend = hg.pending_ids(st)
+    if not pend:
+        return None
+    pid = pend[0]
+    who = db.execute("SELECT * FROM players WHERE id = ?", (pid,)).fetchone()
+    old_idx = hg.team_of(db, room["id"], pid)
+    playable = set(hg.playable_teams(db, room["id"]))
+    options = [t for t in team_view if t["idx"] in playable and t["idx"] != old_idx]
+    old = next((t for t in team_view if t["idx"] == old_idx), None)
+    # the old team is named after the pair it was, not after the one who stayed
+    old_names = [
+        r["name"]
+        for r in db.execute(
+            """SELECT p.name FROM hat_members m JOIN players p ON p.id = m.player_id
+               WHERE m.room_id = ? AND COALESCE(m.origin_team, m.team_idx) = ? ORDER BY m.order_idx""",
+            (room["id"], old_idx),
+        ).fetchall()
+    ]
+    return {
+        "playerId": pid,
+        "name": who["name"] if who else "?",
+        "waiting": len(pend),
+        "options": [
+            {"idx": t["idx"], "name": t["name"], "score": t["score"], "players": [p["name"] for p in t["players"]]}
+            for t in options
+        ],
+        "oldTeam": (
+            {"idx": old["idx"], "name": old["name"], "score": old["score"], "players": old_names}
+            if old
+            else None
+        ),
+    }
 
 
 def _build_hat_state(db, room, player):
@@ -231,6 +300,7 @@ def _build_hat_state(db, room, player):
     teams = hg.team_members(db, room["id"])
     scores = hg.team_scores(db, room["id"])
     hat["teams"] = _team_view(db, room, teams, scores, st)
+    hat["rebalance"] = _rebalance_view(db, room, st, hat["teams"])
     mine = next((idx for idx, members in teams.items() if any(m["id"] == player["id"] for m in members)), None)
     hat["myTeam"] = mine
     hat["wordsTotal"] = db.execute("SELECT COUNT(*) AS c FROM hat_words WHERE room_id = ?", (room["id"],)).fetchone()["c"]
@@ -303,7 +373,7 @@ def _build_state(db, room, player):
     active = [p for p in players if not p["is_display"]]
     state = {
         "room": {"code": room["code"], "status": room["status"], "deviceMode": room["device_mode"]},
-        "players": players_with_presence(players),
+        "players": add_relations(db, players_with_presence(players), players, player),
         "me": player_public(player),
         "canStart": room["status"] == "lobby" and hg.MIN_PLAYERS <= len(active) <= hg.MAX_PLAYERS,
         "minPlayers": hg.MIN_PLAYERS,
@@ -313,6 +383,7 @@ def _build_state(db, room, player):
         state["pendingClaims"] = pending_claims(db, room["id"])
     if room["status"] in ("playing", "finished"):
         state["hat"] = _build_hat_state(db, room, player)
+    state.update(results_extras(db, room))
     return state
 
 

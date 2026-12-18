@@ -16,6 +16,7 @@ import json
 import os
 import random
 
+from .history import record_room
 from .rooms_common import UPLOAD_DIR, clean_str
 
 MIN_PLAYERS = 3
@@ -63,6 +64,8 @@ def ensure_state(db, room_id, one_room=False):
 def set_one_room(db, room, value):
     if room["status"] != "lobby":
         raise MirageError("Настройки меняются только до начала игры")
+    if value and room["visibility"] != "code":
+        raise MirageError("Режим «сидим рядом» только для игры по коду")
     ensure_state(db, room["id"])
     db.execute("UPDATE mirage_state SET one_room = ? WHERE room_id = ?", (int(bool(value)), room["id"]))
     db.commit()
@@ -189,7 +192,7 @@ def store_clue_audio(db, room, player, filename):
         raise MirageError("Сейчас запись не нужна")
     if st["one_room"]:
         remove_upload(filename)
-        raise MirageError("В этой комнате ассоциацию говорят вслух")
+        raise MirageError("В этой игре ассоциацию говорят вслух")
     remove_upload(st["clue_audio"])
     db.execute("UPDATE mirage_state SET clue_audio = ? WHERE room_id = ?", (filename, room["id"]))
     db.commit()
@@ -364,11 +367,38 @@ def _score_round(db, room):
     db.commit()
 
 
-def _next_storyteller(players, current_id):
-    ids = [p["id"] for p in players]
-    if current_id in ids:
-        return ids[(ids.index(current_id) + 1) % len(ids)]
-    return ids[0]
+def _next_storyteller(db, room_id, current_id):
+    """Whoever sits after the current storyteller at the table and is still playing.
+    A storyteller who left is still found in the seating, so the turn carries on from
+    their place."""
+    seating = [
+        r["id"]
+        for r in db.execute(
+            "SELECT id FROM players WHERE room_id = ? AND is_display = 0 ORDER BY joined_at, rowid", (room_id,)
+        ).fetchall()
+    ]
+    active = {p["id"] for p in get_active_players(db, room_id)}
+    start = seating.index(current_id) if current_id in seating else -1
+    for step in range(1, len(seating) + 1):
+        pid = seating[(start + step) % len(seating)]
+        if pid in active:
+            return pid
+    return current_id
+
+
+def show_points(db, room, expected_round=None):
+    """The host moves everybody from the revealed cards to the points of the round."""
+    st = get_state(db, room["id"])
+    _require_phase(st, PHASE_RESULT, "Раунд ещё не закончен")
+    if expected_round is not None and expected_round != st["round_number"]:
+        return
+    result = json.loads(st["result_json"])
+    result["step"] = 2
+    db.execute(
+        "UPDATE mirage_state SET result_json = ? WHERE room_id = ?",
+        (json.dumps(result, ensure_ascii=False), room["id"]),
+    )
+    db.commit()
 
 
 def advance(db, room, expected_round=None):
@@ -389,7 +419,7 @@ def advance(db, room, expected_round=None):
     db.execute(
         """UPDATE mirage_state SET phase = ?, round_number = round_number + 1, storyteller_id = ?, clue_text = NULL,
            clue_audio = NULL, target_card_id = NULL, result_json = NULL WHERE room_id = ?""",
-        (PHASE_CLUE, _next_storyteller(players, st["storyteller_id"]), room["id"]),
+        (PHASE_CLUE, _next_storyteller(db, room["id"], st["storyteller_id"]), room["id"]),
     )
     db.commit()
 
@@ -404,7 +434,7 @@ def skip_lagging(db, room):
         remove_upload(st["clue_audio"])
         db.execute(
             "UPDATE mirage_state SET storyteller_id = ?, clue_audio = NULL WHERE room_id = ?",
-            (_next_storyteller(players, st["storyteller_id"]), room["id"]),
+            (_next_storyteller(db, room["id"], st["storyteller_id"]), room["id"]),
         )
         db.commit()
     elif st["phase"] == PHASE_PICK:
@@ -422,10 +452,42 @@ def skip_lagging(db, room):
         advance(db, room)
 
 
-def finish_game(db, room):
-    db.execute("UPDATE rooms SET status = 'finished' WHERE id = ?", (room["id"],))
+def player_left(db, room, player_id):
+    """A player left in the middle of the game: the round must not wait for them.
+
+    Their hand goes to the discard pile. A card they already put on the table stays
+    there until the round ends (it is just one more card to vote on). A storyteller
+    who left before giving the clue hands the turn to the next player, as when the
+    host skips them; a storyteller who left later still has the round counted for them.
+    """
+    st = get_state(db, room["id"])
+    if not st or st["phase"] in (PHASE_LOBBY, PHASE_FINISHED):
+        return
+    db.execute(
+        "UPDATE mirage_deck SET state = 'discard', player_id = NULL, pos = 0 "
+        "WHERE room_id = ? AND state = 'hand' AND player_id = ?",
+        (room["id"], player_id),
+    )
+    if st["phase"] == PHASE_CLUE and st["storyteller_id"] == player_id:
+        remove_upload(st["clue_audio"])
+        db.execute(
+            "UPDATE mirage_state SET storyteller_id = ?, clue_audio = NULL WHERE room_id = ?",
+            (_next_storyteller(db, room["id"], player_id), room["id"]),
+        )
+    db.commit()
+    if st["phase"] == PHASE_PICK:
+        _maybe_start_voting(db, room)
+    elif st["phase"] == PHASE_VOTE:
+        voted = {v["voter_id"] for v in votes_of(db, room["id"], st["round_number"])}
+        if all(p["id"] in voted for p in voters_of(db, room["id"], st)):
+            _score_round(db, room)
+
+
+def finish_game(db, room, reason=None):
+    db.execute("UPDATE rooms SET status = 'finished', end_reason = ? WHERE id = ?", (reason, room["id"]))
     db.execute("UPDATE mirage_state SET phase = ? WHERE room_id = ?", (PHASE_FINISHED, room["id"]))
     db.commit()
+    record_room(db, room)
 
 
 def card_url(file):

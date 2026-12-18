@@ -6,15 +6,17 @@ import { mountWizardFrame } from "../../wizard.js";
 import { navigate } from "../../router.js";
 import { createAvatarPicker, avatarHtml, parseAvatarValue } from "../../avatarPicker.js";
 import { escapeHtml } from "../../utils.js";
+import { secretBanner, SECRET_TEXTS } from "../../secretBanner.js";
 import { renderSeatClaim } from "../../seatClaim.js";
 import {
   clearClaimRequests,
   closePlayersPanel,
-  openPlayersPanel,
   refreshPlayersPanel,
   syncClaimRequests,
 } from "../../hostTools.js";
 import { hatArt } from "./hatArt.js";
+import { drawGameBar, endBanner, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
+import { openBottomSheet } from "../../swipeSheet.js";
 
 const POLL_MS = 1500;
 const WORDS = 5;
@@ -30,29 +32,6 @@ async function leaveFinishedRoom(state, token, code) {
       await api.discardRoom(code, token);
     } catch (e) {
       // best effort: the sweep removes it shortly anyway
-    }
-  }
-  clearSession(code);
-  navigate("/");
-  return true;
-}
-
-async function leaveRoom(state, token, code) {
-  let authenticated = false;
-  try {
-    authenticated = Boolean((await authApi.session()).authenticated);
-  } catch (e) {
-    authenticated = false;
-  }
-  if (!authenticated) {
-    const ok = confirm("Если вы выйдете, комната будет потеряна — сохранить её можно только под аккаунтом. Выйти?");
-    if (!ok) return false;
-    if (state.me.isHost) {
-      try {
-        await api.discardRoom(code, token);
-      } catch (e) {
-        // best-effort cleanup — still leave even if this fails
-      }
     }
   }
   clearSession(code);
@@ -84,7 +63,7 @@ function heading(text) {
 
 function teamNames(team) {
   if (team.name) return team.name;
-  const names = team.players.map((pl) => pl.name);
+  const names = team.players.map((pl) => (pl.left ? `${pl.name} (вышел)` : pl.name));
   if (names.length <= 2) return names.join(" и ");
   return `${names.slice(0, -1).join(", ")} и ${names[names.length - 1]}`;
 }
@@ -118,7 +97,7 @@ function scoreboard(hat, { mode = "total", highlight = null } = {}) {
       rank = i + 1;
       prev = value(t);
     }
-    const row = el("div", "hat-board-row" + (t.idx === highlight ? " mine" : ""));
+    const row = el("div", "hat-board-row" + (t.idx === highlight ? " mine" : "") + (t.frozen ? " hat-frozen" : ""));
     const rounds = [1, 2, 3]
       .filter((r) => t.roundScores[String(r)] !== undefined)
       .map((r) => `Р${r} ${signed(t.roundScores[String(r)])}`)
@@ -128,7 +107,7 @@ function scoreboard(hat, { mode = "total", highlight = null } = {}) {
       ${teamAvatars(t)}
       <span class="hat-board-who"><b>${escapeHtml(teamNames(t))}</b>${
         mode === "total" && rounds ? `<small>${rounds}</small>` : ""
-      }</span>
+      }${t.frozen ? "<small>распалась, больше не ходит</small>" : ""}</span>
       <span class="hat-board-points">${value(t)}</span>
     `;
     list.appendChild(row);
@@ -150,13 +129,15 @@ function checkWord(raw) {
 // ---- the page ----
 
 export function mountHatRoomPage(container, code) {
+  closeGameMenu();
   let pollTimer = null;
   let stopped = false;
   let lastState = null;
+  let rebalanceEl = null; // the pause card for a player left alone in a pair
+  let rebalanceSheet = null;
+  let rebalanceKey = "";
   let lastStatus = null;
   let sessionToken = null;
-  let menuOpen = false;
-  let closeArmedUntil = 0; // "close the room for everyone" needs a second tap
   let lastKey = null;
   let updater = null;
   let editingWords = false; // a player who already sent words changes them
@@ -202,13 +183,14 @@ export function mountHatRoomPage(container, code) {
     clearClaimRequests();
     closePlayersPanel();
     document.removeEventListener("click", closeMenuOnOutsideTap);
+    closeRebalance();
   }
 
   // A tap anywhere outside the open menu closes it.
   function closeMenuOnOutsideTap(e) {
-    if (!menuOpen) return;
+    if (!gameMenuIsOpen()) return;
     if (e.target.closest(".pl-menu") || e.target.closest(".pl-menu-btn")) return;
-    menuOpen = false;
+    closeGameMenu();
     const host = document.querySelector(".pl-top-host");
     if (host && lastState) drawTopBar(host, lastState, sessionToken);
   }
@@ -242,7 +224,7 @@ export function mountHatRoomPage(container, code) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: 0,
-      title: `Комната ${code}`,
+      title: `Игра ${code}`,
       onBack: () => navigate("/"),
     });
 
@@ -369,13 +351,18 @@ export function mountHatRoomPage(container, code) {
         const state = await hatApi.getState(code, token);
         apply(state, token);
       } catch (e) {
+        if (e.removed) {
+          teardownView();
+          closeRebalance();
+          if (showGoneScreen(container, code, e)) return;
+        }
         // Only a definitive "you're not in this room" ends the session —
         // a dropped connection has no e.status and just retries next tick.
         if (e.status === 401 || e.status === 403 || e.status === 404) {
           clearSession(code);
           teardownView();
           container.innerHTML = `<div class="screen center-screen"><p class="error-msg">${escapeHtml(
-            lastStatus === "finished" ? "Игра завершена, комната закрыта" : e.message
+            lastStatus === "finished" ? "Игра завершена" : e.message
           )}</p><button class="btn" id="back-home">На главную</button></div>`;
           const backBtn = document.getElementById("back-home");
           if (backBtn) backBtn.addEventListener("click", () => navigate("/"));
@@ -390,6 +377,8 @@ export function mountHatRoomPage(container, code) {
   function apply(state, token) {
     lastState = state;
     lastStatus = state.room.status;
+    watchDepartures(state, code);
+    syncRebalance(state, token);
     if (state.me.isHost) {
       syncClaimRequests({ code, token, claims: state.pendingClaims });
       refreshPlayersPanel();
@@ -427,121 +416,151 @@ export function mountHatRoomPage(container, code) {
   // ---- the top bar ----
 
   function drawTopBar(host, state, token) {
-    host.innerHTML = "";
-    const bar = el("div", "pl-top");
-    bar.appendChild(
-      el(
-        "div",
-        "pl-me",
-        `<span class="pl-me-avatar">${avatarHtml(state.me)}</span><span class="pl-me-name">${escapeHtml(state.me.name)}</span>`
-      )
-    );
-    const toggle = el("button", "pl-menu-btn");
-    toggle.type = "button";
-    toggle.setAttribute("aria-label", "Меню комнаты");
-    toggle.setAttribute("aria-expanded", String(menuOpen));
-    toggle.textContent = "⚙️";
-    toggle.addEventListener("click", () => {
-      menuOpen = !menuOpen;
-      drawTopBar(host, state, token);
-    });
-    bar.appendChild(toggle);
-    host.appendChild(bar);
-    if (!menuOpen) return;
-
-    const menu = el("div", "pl-menu");
-    const item = (text, onClick, className) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      if (className) b.className = className;
-      b.textContent = text;
-      b.addEventListener("click", onClick);
-      menu.appendChild(b);
-      return b;
-    };
-    const closeMenu = () => {
-      menuOpen = false;
-      drawTopBar(host, state, token);
-    };
-
+    const hat = state.hat;
     const playing = state.room.status === "playing";
-    // In the lobby the player list on the screen already does this.
-    if (state.me.isHost && playing) {
-      item("👥 Игроки", () => {
-        closeMenu();
-        openPlayersPanel({
-          code,
-          token,
-          getState: () => lastState,
-          onChanged: async () => {
-            lastState = await hatApi.getState(code, token);
-            lastKey = null;
-            apply(lastState, token);
-          },
-        });
-      });
-    }
-    const phase = state.hat && state.hat.phase;
-    if (state.me.isHost && (phase === "turn_ready" || phase === "turn_running")) {
-      item("⏭ Пропустить ход", async () => {
-        if (!confirm("Пропустить ход без очков? Ход перейдёт следующей команде.")) return;
-        closeMenu();
-        try {
-          await hatApi.skipTurn(code, token);
-          await refresh();
-        } catch (e) {
-          alert(e.message);
-        }
-      });
-    }
-    if (state.me.isHost && playing && phase !== "writing") {
-      item("🏁 Завершить игру", async () => {
-        if (!confirm("Завершить игру и показать итоги?")) return;
-        closeMenu();
-        try {
-          await hatApi.end(code, token);
-          await refresh();
-        } catch (e) {
-          alert(e.message);
-        }
-      });
-    }
-    item(
-      "🚪 Выйти из комнаты",
-      async function () {
-        this.disabled = true;
-        const left = await leaveRoom(state, token, code);
-        if (!left) this.disabled = false;
-      },
-      "danger"
-    );
-    // the most drastic action goes last
-    if (state.me.isHost) {
-      const armed = Date.now() < closeArmedUntil;
-      const closeBtn = item(
-        armed ? "⚠️ Точно закрыть для всех?" : "🗑 Закрыть комнату",
-        async function () {
-          if (Date.now() >= closeArmedUntil) {
-            closeArmedUntil = Date.now() + 6000;
-            drawTopBar(host, state, token);
-            return;
-          }
-          this.disabled = true;
+    const extraItems = [];
+    const phase = hat && hat.phase;
+    if (state.me.isHost && playing && (phase === "turn_ready" || phase === "turn_running")) {
+      extraItems.push({
+        text: "⏭ Пропустить ход",
+        run: async () => {
+          if (!confirm("Пропустить ход без очков? Ход перейдёт следующей команде.")) return;
           try {
-            await api.discardRoom(code, token);
-            clearSession(code);
-            navigate("/");
+            await hatApi.skipTurn(code, token);
+            await refresh();
           } catch (e) {
-            closeArmedUntil = 0;
             alert(e.message);
-            this.disabled = false;
           }
         },
-        "danger"
-      );
-      closeBtn.disabled = false;
+      });
     }
-    host.appendChild(menu);
+    // after the teams are drawn: who would be left alone in a pair if I went
+    let hatPartner = null;
+    if (hat && phase !== "writing" && hat.myTeam !== null && hat.myTeam !== undefined) {
+      const mine = (hat.teams || []).find((t) => t.idx === hat.myTeam);
+      if (mine && mine.players.length === 2) hatPartner = (mine.players.find((pl) => pl.id !== state.me.id) || {}).name || null;
+    }
+    drawGameBar(host, {
+      gameType: "hat",
+      code,
+      token,
+      state,
+      roundText: hat && hat.roundNumber ? `Раунд ${hat.roundNumber} из ${hat.totalRounds}` : null,
+      getState: () => lastState,
+      onChanged: async () => {
+        lastState = await hatApi.getState(code, token);
+        lastKey = null;
+        apply(lastState, token);
+      },
+      endGame: () => hatApi.end(code, token),
+      extraItems,
+      hatPartner,
+    });
+  }
+
+  // ---- a player was left alone in a pair ----
+
+  function closeRebalance() {
+    if (rebalanceEl) rebalanceEl.remove();
+    rebalanceEl = null;
+    if (rebalanceSheet) rebalanceSheet.close();
+    rebalanceSheet = null;
+    rebalanceKey = "";
+  }
+
+  function teamLabel(t) {
+    return t.name || teamNames({ name: null, players: (t.players || []).map((n) => ({ name: n })) });
+  }
+
+  // The host picks the team; the others just see that the game waits.
+  function syncRebalance(state, token) {
+    const rb = state.hat && state.room.status === "playing" ? state.hat.rebalance : null;
+    if (!rb) {
+      closeRebalance();
+      return;
+    }
+    const key = `${rb.playerId}`;
+    if (key !== rebalanceKey) {
+      closeRebalance();
+      rebalanceKey = key;
+    }
+    if (!rebalanceEl) {
+      rebalanceEl = el("div", "hat-pause hat-pause-bar");
+      document.body.appendChild(rebalanceEl);
+    }
+    if (state.me.isHost) {
+      rebalanceEl.innerHTML = `<b>${escapeHtml(rb.name)} остался без напарника</b><span>Игра ждёт вашего выбора</span>`;
+      const btn = el("button", "gm-btn primary");
+      btn.type = "button";
+      btn.textContent = "Выбрать команду";
+      btn.addEventListener("click", () => openRebalanceSheet(state, token));
+      rebalanceEl.appendChild(btn);
+      if (!rebalanceSheet && !rebalanceEl.__asked) {
+        rebalanceEl.__asked = true;
+        openRebalanceSheet(state, token);
+      }
+    } else {
+      rebalanceEl.textContent = `Пауза: ждём, пока ведущий выберет команду для ${rb.name}`;
+    }
+  }
+
+  function openRebalanceSheet(state, token) {
+    if (rebalanceSheet) return;
+    const rb = state.hat.rebalance;
+    let chosen = null;
+    rebalanceSheet = openBottomSheet({
+      title: `${rb.name} остался без напарника`,
+      onClose: () => {
+        rebalanceSheet = null;
+      },
+      build: (content, close) => {
+        content.appendChild(p("gm-sheet-text", `В какую команду перевести ${rb.name}? Игра подождёт вашего выбора.`));
+        const list = el("div", "rb-list");
+        const buttons = [];
+        rb.options.forEach((t) => {
+          const b = el("button", "rb-team");
+          b.type = "button";
+          b.innerHTML = `<span>${escapeHtml(teamLabel(t))}<small>${t.players.map(escapeHtml).join(", ")}</small></span><b>${t.score} ${plural(
+            t.score,
+            "очко",
+            "очка",
+            "очков"
+          )}</b>`;
+          b.addEventListener("click", () => {
+            chosen = t.idx;
+            buttons.forEach((x) => x.classList.toggle("chosen", x === b));
+            go.disabled = false;
+          });
+          buttons.push(b);
+          list.appendChild(b);
+        });
+        content.appendChild(list);
+        if (rb.oldTeam) {
+          content.appendChild(
+            p(
+              "rb-note",
+              `Очки прежней команды «${teamLabel(rb.oldTeam)}» (${rb.oldTeam.score}) останутся в таблице. Дальше она не ходит.`
+            )
+          );
+        }
+        const go = el("button", "gm-btn primary");
+        go.type = "button";
+        go.disabled = true;
+        go.textContent = `Перевести ${rb.name}`;
+        go.addEventListener("click", async () => {
+          go.disabled = true;
+          try {
+            await hatApi.rebalance(code, token, rb.playerId, chosen);
+            close();
+            await refresh();
+          } catch (e) {
+            alert(e.message);
+            go.disabled = false;
+          }
+        });
+        content.appendChild(go);
+      },
+    });
   }
 
   // ---- drawing a screen ----
@@ -577,7 +596,7 @@ export function mountHatRoomPage(container, code) {
     renderLobbyView(wrap, state, token, code, {
       roomPath: `/hat/r/${code}`,
       gameTitle: "Шляпа",
-      showSteps: true,
+      showSteps: false,
       startGame: () => hatApi.start(code, token),
       notes: [`✍️ Каждый напишет по ${WORDS} слов. Играют от ${state.minPlayers} до ${state.maxPlayers} человек.`],
     });
@@ -596,6 +615,8 @@ export function mountHatRoomPage(container, code) {
         "Только существительные, по одному слову в строке: стол, море, Гагарин. Другие игроки их не увидят, пока слова не вытянут из шляпы."
       )
     );
+    const secret = secretBanner(code, SECRET_TEXTS.hat);
+    if (secret) wrap.appendChild(secret);
     const form = el("div", "hat-words");
     const inputs = [];
     for (let i = 0; i < WORDS; i++) {
@@ -797,16 +818,18 @@ export function mountHatRoomPage(container, code) {
 
   // ---- a round's rules ----
 
+  const ROUND_ICONS = ["💬", "🙌", "☝️"];
+
   function renderIntro(wrap, state, token, hat) {
-    wrap.appendChild(el("div", "hat-roundtag", `Раунд ${hat.roundNumber} из ${hat.totalRounds}`));
-    wrap.appendChild(heading(hat.round.title));
-    wrap.appendChild(hatArt({ small: true }));
-    const rule = el("div", "hat-rule");
-    rule.innerHTML = `<p>${escapeHtml(hat.round.rule)}</p><small>Нарушение: ${escapeHtml(
-      hat.round.violation.toLowerCase()
-    )}. Слово пропускается, минус 1 очко.</small>`;
-    wrap.appendChild(rule);
-    wrap.appendChild(p("tagline", `В шляпе ${hat.wordsInHat} слов. Каждый ход длится ${hat.turnSeconds} секунд.`));
+    const box = el("div", "hat-intro");
+    box.innerHTML = `
+      <div class="hat-intro-kicker">РАУНД ИЗ ${hat.totalRounds}</div>
+      <div class="hat-intro-num">${hat.roundNumber}</div>
+      <div class="hat-intro-title">${ROUND_ICONS[hat.roundNumber - 1] || "🎩"} ${escapeHtml(hat.round.title)}</div>
+      <p class="hat-intro-rule">${escapeHtml(hat.round.rule)}</p>
+      <p class="hat-intro-bad">Нарушение: ${escapeHtml(hat.round.violation.toLowerCase())}. Слово пропускается, минус 1 очко.</p>
+      <div class="hat-chips"><span>⏱ ${hat.turnSeconds} сек на ход</span><span>🎩 ${hat.wordsInHat} ${plural(hat.wordsInHat, "слово", "слова", "слов")}</span></div>`;
+    wrap.appendChild(box);
 
     if (hat.roundNumber > 1) {
       wrap.appendChild(heading("Счёт"));
@@ -837,39 +860,48 @@ export function mountHatRoomPage(container, code) {
     const { team, explainer, guesser } = pairOf(hat);
     const mineTurn = hat.myTeam === hat.currentTeam;
     const gName = guesser ? guesser.name : "команде";
+    const faceOf = (pl, cls) =>
+      `<span class="hat-big-avatar xl ${cls}">${pl ? avatarHtml(pl) : "👥"}</span>`;
 
     wrap.appendChild(el("div", "hat-roundtag", `Раунд ${hat.roundNumber}: ${hat.round.title}`));
-    const head = el("div", "hat-pair");
-    head.innerHTML = `
-      <div class="hat-pair-faces"><span class="hat-big-avatar">${avatarHtml(explainer)}</span><span class="hat-pair-arrow">➜</span>${
-        guesser ? `<span class="hat-big-avatar">${avatarHtml(guesser)}</span>` : ""
-      }</div>
-      <b>${escapeHtml(explainer.name)}${hat.isExplainer ? " (вы)" : ""} объясняет ${escapeHtml(gName)}${hat.isGuesser ? " (вам)" : ""}</b>
-      <small>Команда: ${escapeHtml(teamNames(team))}</small>`;
-    wrap.appendChild(head);
+    const card = el("div", "hat-turn");
+    if (hat.isExplainer) {
+      card.innerHTML = `
+        <small>Ваш ход</small>
+        <h2>Объясняете</h2>
+        ${faceOf(guesser, "ex")}
+        <b>${escapeHtml(gName)}</b>
+        <span>${guesser ? "будет отгадывать ваше слово" : "будет отгадывать ваши слова"}</span>`;
+    } else if (hat.isGuesser) {
+      card.innerHTML = `
+        <small>Ваша очередь угадывать</small>
+        <h2>Отгадываете</h2>
+        ${faceOf(explainer, "gu")}
+        <b>${escapeHtml(explainer.name)}</b>
+        <span>объясняет вам слово</span>`;
+    } else {
+      card.innerHTML = `
+        <small>${mineTurn ? "Играет ваша команда" : "Сейчас играют"}</small>
+        <div class="hat-turn-pair">${faceOf(explainer, "")}${guesser ? faceOf(guesser, "") : ""}</div>
+        <b>${escapeHtml(teamNames(team))}</b>
+        <span>${escapeHtml(explainer.name)} объясняет${guesser ? `, ${escapeHtml(guesser.name)} отгадывает` : ""}</span>`;
+    }
+    wrap.appendChild(card);
 
     if (hat.isExplainer) {
-      const steps = el("div", "hat-steps");
-      steps.innerHTML = `
-        <div>1️⃣ Объясняйте слово: ${escapeHtml(gName)} угадывает вслух</div>
-        <div>2️⃣ Угадал(а)? Нажмите «Угадано» <b>+1</b></div>
-        <div>3️⃣ Не выходит? «Вернуть слово в шляпу» <b>−1</b></div>
-        <div>⏱ ${hat.turnSeconds} секунд · ${escapeHtml(hat.round.rule)}</div>`;
-      wrap.appendChild(steps);
-      wrap.appendChild(p("hint", "Не показывайте экран другим игрокам: на нём будет слово."));
+      wrap.appendChild(el("div", "hat-rule slim", `<small>${escapeHtml(hat.round.rule)} · ${hat.turnSeconds} сек</small>`));
       const go = el("button", "wz-cta");
       go.type = "button";
       go.textContent = "Начать ход";
       go.addEventListener("click", () => act(go, () => hatApi.startTurn(code, token)));
       wrap.appendChild(go);
+      wrap.appendChild(p("hint", "Спрячьте экран от остальных: на нём будет слово."));
     } else if (hat.isGuesser) {
-      wrap.appendChild(p("tagline", `${explainer.name} будет объяснять вам слово. Слушайте и называйте ответ вслух.`));
+      wrap.appendChild(p("wz-note", "Слушайте и называйте ответ вслух."));
     } else if (mineTurn) {
-      wrap.appendChild(p("tagline", "Сейчас объясняет пара из вашей команды. Ваша очередь придёт позже."));
+      wrap.appendChild(p("wz-note", "Ваша очередь придёт позже."));
     } else {
-      wrap.appendChild(
-        p("tagline", `Играет команда «${teamNames(team)}». Заметите нарушение — отметьте его кнопкой во время хода.`)
-      );
+      wrap.appendChild(p("wz-note", "Заметите нарушение, отметьте его кнопкой во время хода."));
     }
     wrap.appendChild(hatCount(hat));
   }
@@ -909,8 +941,8 @@ export function mountHatRoomPage(container, code) {
       return `<div class="hat-journal"><b>−1</b> · 🎩 слово вернулось в шляпу<small>${why}</small></div>`;
     };
     const slips = (n) =>
-      `<div class="hat-slips">${"📜".repeat(Math.min(n, 12))}${n > 12 ? `<span>+${n - 12}</span>` : ""}${
-        n === 0 ? `<span class="hat-slips-empty">пока пусто</span>` : ""
+      `<div class="hat-paper-row">${"📜".repeat(Math.min(n, 12))}${n > 12 ? `<span>+${n - 12}</span>` : ""}${
+        n === 0 ? `<span class="hat-paper-empty">пока пусто</span>` : ""
       }</div>`;
 
     let paintLive;
@@ -984,7 +1016,7 @@ export function mountHatRoomPage(container, code) {
           violationBtn.disabled = h.violation.voted;
           violationBtn.innerHTML = `⚠ Нарушение<small>${
             h.violation.voted ? "вы отметили · " : ""
-          }отметили ${h.violation.votes} из ${h.violation.need} нужных</small>`;
+          }нужно голосов: ${h.violation.votes} из ${h.violation.need}</small>`;
         }
       };
     }
@@ -1180,6 +1212,8 @@ export function mountHatRoomPage(container, code) {
   function renderFinished(wrap, state, token) {
     const hat = state.hat;
     wrap.innerHTML = `<h1 class="logo">🏆 Игра окончена!</h1>`;
+    const endNote = endBanner(state);
+    if (endNote) wrap.appendChild(endNote);
     const best = Math.max(...hat.teams.map((t) => t.score));
     const winners = hat.teams.filter((t) => t.score === best);
     const banner = el("div", "winner-banner hat-winners");

@@ -11,6 +11,8 @@ from werkzeug.utils import secure_filename
 from .db import get_db, TESTER_LOGIN
 from . import ai_prompts
 from . import similarity
+from . import coins
+from . import friends
 from . import fanty_game
 from . import reverse_game
 from .rooms_common import UPLOAD_DIR, ALLOWED_AUDIO_EXT, delete_room_and_files, resize_and_save_image
@@ -79,9 +81,20 @@ def admin_list_users():
            FROM users
            ORDER BY games_created_count DESC, created_at DESC"""
     ).fetchall()
+    balances = {
+        b["user_id"]: int(b["s"])
+        for b in db.execute("SELECT user_id, SUM(delta) AS s FROM coin_ledger GROUP BY user_id").fetchall()
+    }
+    banned_ids = {
+        b["user_id"]
+        for b in db.execute(
+            "SELECT DISTINCT user_id FROM user_bans WHERE lifted_at IS NULL AND (until IS NULL OR until > datetime('now'))"
+        ).fetchall()
+    }
     return jsonify(
         [
             {
+                "banned": r["id"] in banned_ids,
                 "id": r["id"],
                 "email": r["email"],
                 "name": r["name"],
@@ -91,10 +104,79 @@ def admin_list_users():
                 "isTester": bool(r["is_tester"]),
                 "isPaid": bool(r["is_paid"]) or r["email"] == TESTER_LOGIN,
                 "isSystem": r["email"] == TESTER_LOGIN,
+                "coins": balances.get(r["id"], 0),
             }
             for r in rows
         ]
     )
+
+
+@admin_bp.route("/api/users/<user_id>/coins")
+@admin_required
+def admin_user_coins(user_id):
+    """Карточка игрока: баланс и журнал монет."""
+    db = get_db()
+    user = db.execute("SELECT id, email, name, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user:
+        return jsonify({"error": "Пользователь не найден"}), 404
+    return jsonify(
+        {
+            "id": user["id"],
+            "email": user["email"],
+            "name": user["name"],
+            "createdAt": user["created_at"],
+            "balance": coins.get_balance(db, user_id),
+            "items": coins.history(db, user_id, limit=500),
+        }
+    )
+
+
+@admin_bp.route("/api/coin-settings")
+@admin_required
+def admin_get_coin_settings():
+    s = coins.get_settings(get_db())
+    return jsonify({"rewardDare": s["coin_reward_dare"], "rewardTruth": s["coin_reward_truth"], "dailyLimit": s["ideas_daily_limit"]})
+
+
+@admin_bp.route("/api/coin-settings", methods=["PUT"])
+@admin_required
+def admin_set_coin_settings():
+    data = request.get_json(force=True, silent=True) or {}
+    mapping = {"rewardDare": "coin_reward_dare", "rewardTruth": "coin_reward_truth", "dailyLimit": "ideas_daily_limit"}
+    values = {}
+    for field, key in mapping.items():
+        if field in data:
+            try:
+                value = int(data[field])
+            except (TypeError, ValueError):
+                return jsonify({"error": "Нужны целые числа"}), 400
+            if not 0 <= value <= 1000:
+                return jsonify({"error": "Число должно быть от 0 до 1000"}), 400
+            values[key] = value
+    db = get_db()
+    coins.set_settings(db, values)
+    db.commit()
+    return admin_get_coin_settings()
+
+
+@admin_bp.route("/api/friend-settings")
+@admin_required
+def admin_get_friend_settings():
+    return jsonify({"linkMode": friends.get_link_mode(get_db())})
+
+
+@admin_bp.route("/api/friend-settings", methods=["PUT"])
+@admin_required
+def admin_set_friend_settings():
+    """linkMode: 'request' — регистрация по ссылке даёт запрос, который надо принять; 'auto' — сразу друзья."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    try:
+        friends.set_link_mode(db, data.get("linkMode"))
+    except ValueError:
+        return jsonify({"error": "Допустимо: request или auto"}), 400
+    db.commit()
+    return admin_get_friend_settings()
 
 
 @admin_bp.route("/api/users/<user_id>/tester", methods=["PUT"])
@@ -403,8 +485,15 @@ def _activate_one(table, item_id):
         f"UPDATE {table} SET status = 'active', reviewed_at = COALESCE(reviewed_at, datetime('now')) WHERE id = ?",
         (item_id,),
     )
+    coins_given = _award_coins(db, table, [item_id])
     db.commit()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "coinsAwarded": coins_given})
+
+
+def _award_coins(db, table, ids):
+    """Монеты автору за одобренное предложение (фант или вопрос); остальные таблицы не награждаем."""
+    kind = {"fanty_dares": "dare", "fanty_truths": "truth"}.get(table)
+    return coins.award_for_approval(db, kind, ids) if kind else 0
 
 
 MAX_REJECT_REASON_LEN = 200
@@ -435,8 +524,10 @@ def _bulk_activate(table, ids):
         f"UPDATE {table} SET status = 'active', reviewed_at = COALESCE(reviewed_at, datetime('now')) WHERE id IN ({placeholders})",
         ids,
     )
+    activated = cur.rowcount
+    coins_given = _award_coins(db, table, ids)
     db.commit()
-    return jsonify({"activated": cur.rowcount})
+    return jsonify({"activated": activated, "coinsAwarded": coins_given})
 
 
 def _bulk_delete(table, ids, used_ids):
@@ -497,6 +588,13 @@ def admin_list_dares():
     return _with_similar(_admin_list_dares())
 
 
+def _reward_for_item(db, kind, row):
+    """Сколько монет получит автор при одобрении (0 — автора с аккаунтом нет, ИИ или тестовый)."""
+    if not row["author_id"] or row["author_is_tester"]:
+        return 0
+    return coins.reward_for(db, kind)
+
+
 def _with_similar(response):
     """For ideas waiting for review: which other ideas in the base are like them."""
     result = response.get_json()
@@ -519,7 +617,7 @@ def _admin_list_dares():
         """SELECT d.id, d.text, d.kind, d.status, d.mixed_pair, d.likes,
                   d.music_filename, d.music_original_name, d.music_start_seconds,
                   d.has_timer, d.timer_seconds, d.has_recording,
-                  COALESCE(u.email, 'admin') AS created_by,
+                  COALESCE(u.email, 'admin') AS created_by, u.id AS author_id, u.is_tester AS author_is_tester,
                   (SELECT COUNT(*) FROM fanty_rounds fr WHERE fr.dare_id = d.id) AS uses
            FROM fanty_dares d LEFT JOIN users u ON u.id = d.created_by_user_id
            WHERE d.status != 'rejected'
@@ -553,6 +651,7 @@ def _admin_list_dares():
                 "timerSeconds": r["timer_seconds"],
                 "hasRecording": bool(r["has_recording"]) and bool(r["has_timer"]),
                 "createdBy": r["created_by"],
+                "reward": _reward_for_item(db, "dare", r),
             }
         )
     return jsonify(result)
@@ -819,7 +918,7 @@ def _admin_list_truths():
     db = get_db()
     rows = db.execute(
         """SELECT t.id, t.text, t.status, t.likes,
-                  COALESCE(u.email, 'admin') AS created_by,
+                  COALESCE(u.email, 'admin') AS created_by, u.id AS author_id, u.is_tester AS author_is_tester,
                   (SELECT COUNT(*) FROM fanty_rounds fr WHERE fr.truth_id = t.id) AS uses
            FROM fanty_truths t LEFT JOIN users u ON u.id = t.created_by_user_id
            WHERE t.status != 'rejected'
@@ -842,6 +941,7 @@ def _admin_list_truths():
                 "uses": r["uses"],
                 "categories": cats,
                 "createdBy": r["created_by"],
+                "reward": _reward_for_item(db, "truth", r),
             }
         )
     return jsonify(result)
@@ -1029,7 +1129,7 @@ def _phrase_taken_elsewhere(db, texts, block_id=None):
 @admin_required
 def admin_list_reverse_blocks():
     db = get_db()
-    blocks = db.execute("SELECT id, status FROM reverse_blocks ORDER BY id DESC").fetchall()
+    blocks = db.execute("SELECT id, status FROM reverse_blocks WHERE status != 'own' ORDER BY id DESC").fetchall()
     return jsonify([_reverse_block_json(db, b["id"], b["status"]) for b in blocks])
 
 

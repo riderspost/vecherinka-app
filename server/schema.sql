@@ -264,6 +264,15 @@ CREATE TABLE IF NOT EXISTS reverse_answers (
   UNIQUE(round_id, player_id)
 );
 
+-- Режим «свои фразы»: голоса за то, чтобы засчитать отгадку (1 — за, 0 — против).
+CREATE TABLE IF NOT EXISTS reverse_votes (
+  id TEXT PRIMARY KEY,
+  round_id TEXT NOT NULL REFERENCES reverse_rounds(id) ON DELETE CASCADE,
+  player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  vote INTEGER NOT NULL,
+  UNIQUE(round_id, player_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_reverse_rounds_room ON reverse_rounds(room_id, round_number);
 CREATE INDEX IF NOT EXISTS idx_reverse_answers_round ON reverse_answers(round_id);
 
@@ -386,3 +395,172 @@ CREATE TABLE IF NOT EXISTS mirage_votes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_mirage_deck_room ON mirage_deck(room_id, state);
+
+
+-- Монеты: журнал начислений. Баланс = сумма delta игрока, отдельно не хранится.
+-- UNIQUE не даёт начислить дважды за одно и то же (одобрение одного предложения).
+CREATE TABLE IF NOT EXISTS coin_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  delta INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  seen_at TEXT,
+  UNIQUE (source_type, source_id, reason)
+);
+CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger(user_id, id);
+
+-- Общие настройки приложения (ключ-значение): награды в монетах, лимит идей в сутки.
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+
+-- Друзья. Дружба взаимная и хранится двумя строками на пару (A,B) и (B,A):
+-- так список друзей одного человека читается по одному индексу.
+CREATE TABLE IF NOT EXISTS friendships (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  friend_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, friend_id)
+);
+CREATE INDEX IF NOT EXISTS idx_friendships_friend ON friendships(friend_id);
+
+-- Запрос в друзья. Принят или отклонён = строка удаляется (status всегда 'pending').
+-- source: 'manual' (из игры/по ссылке открытого экрана) или 'invite' (регистрация по ссылке).
+CREATE TABLE IF NOT EXISTS friend_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  to_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (from_user_id, to_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_friend_requests_to ON friend_requests(to_user_id, status);
+
+-- Подписки на Web Push (только установленные PWA). Одна запись на устройство.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
+
+-- История игр: итог каждой завершённой игры. Комнаты удаляются вскоре после конца
+-- игры, поэтому итог хранится отдельно и от комнаты не зависит (room_id без внешнего
+-- ключа; UNIQUE не даёт записать одну игру дважды).
+CREATE TABLE IF NOT EXISTS game_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id TEXT NOT NULL UNIQUE,
+  game_type TEXT NOT NULL,
+  device_mode TEXT,
+  mode TEXT,
+  end_reason TEXT,
+  rounds_played INTEGER NOT NULL DEFAULT 0,
+  players_count INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT,
+  finished_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Участники итога. user_id пуст у тех, кто играл без аккаунта: их история не нужна,
+-- но имя и очки остаются в итоге для остальных. finished_at дублирует дату игры, чтобы
+-- список «мои игры» читался одним проходом по индексу (user_id, дата).
+CREATE TABLE IF NOT EXISTS game_history_players (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  history_id INTEGER NOT NULL REFERENCES game_history(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  avatar_type TEXT,
+  avatar_value TEXT,
+  score REAL,
+  place INTEGER,
+  team INTEGER,
+  team_name TEXT,
+  is_host INTEGER NOT NULL DEFAULT 0,
+  left_game INTEGER NOT NULL DEFAULT 0,
+  finished_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ghp_user_date ON game_history_players(user_id, finished_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_ghp_history ON game_history_players(history_id);
+
+-- Приглашение друга в игру (только удалённые игры, пока игра в лобби).
+-- Одно на пару «игра + приглашённый»: повторное зовёт заново, а не плодит строки.
+CREATE TABLE IF NOT EXISTS game_invites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  from_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  to_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  from_name TEXT NOT NULL,
+  from_avatar_type TEXT,
+  from_avatar_value TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at REAL NOT NULL,
+  UNIQUE (room_id, to_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_game_invites_to ON game_invites(to_user_id, status, created_at);
+
+
+-- Модерация онлайн-игр. Жалобы игроков хранят снимок игры (данные игры удаляются вместе с комнатой),
+-- закрытые жалобы чистятся через 30 дней. Баны: автоматический (3 разных игрока за 30 дней, на время)
+-- и ручной от админа (навсегда, until пуст).  Личные блокировки (user_blocks) живут в блоке «Онлайн».
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reporter_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reported_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reported_name TEXT,
+  reported_avatar_type TEXT,
+  reported_avatar_value TEXT,
+  room_code TEXT,
+  game_type TEXT,
+  reason TEXT NOT NULL,
+  comment TEXT,
+  snapshot_json TEXT,
+  status TEXT NOT NULL DEFAULT 'open',   -- open | dismissed | warned | banned
+  admin_note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_reported ON reports(reported_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_closed ON reports(closed_at);
+
+CREATE TABLE IF NOT EXISTS user_bans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                    -- auto | manual
+  until TEXT,                            -- пусто = навсегда
+  reason TEXT,
+  report_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  lifted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_bans_user ON user_bans(user_id, lifted_at);
+
+CREATE TABLE IF NOT EXISTS user_warnings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  report_id INTEGER,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_warnings_user ON user_warnings(user_id, seen_at);
+
+-- Онлайн: блокировки между людьми (односторонние: блокирует один, действует в обе стороны
+-- в списке открытых игр). Блок не виден заблокированному.
+CREATE TABLE IF NOT EXISTS user_blocks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (user_id, blocked_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id);

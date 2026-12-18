@@ -3,6 +3,8 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
+from .history import record_room
+
 TOTAL_ROUNDS = 5
 PROMPTS_PER_GROUP = 3
 MIN_PLAYERS = 4
@@ -267,6 +269,7 @@ def advance_after_overall_results(db, room):
             (now_iso(), room["id"]),
         )
         db.commit()
+        record_room(db, room)
     else:
         start_round(db, room, room["current_round"] + 1)
 

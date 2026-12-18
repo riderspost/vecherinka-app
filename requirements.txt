@@ -3,3 +3,5 @@ gunicorn>=23,<24
 pillow>=10,<12
 python-dotenv>=1.0,<2
 requests>=2.31,<3
+pywebpush>=2,<3
+segno>=1.6,<2

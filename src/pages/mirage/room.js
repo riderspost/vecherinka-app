@@ -1,3 +1,4 @@
+import { rematchButton } from "../../onlineUi.js";
 import { api, authApi, mirageApi } from "../../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../../storage.js";
 import { pickTestPlayer, testJoinMode } from "../../devTools.js";
@@ -5,14 +6,16 @@ import { renderLobbyView } from "../../lobby.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { navigate } from "../../router.js";
 import { createAvatarPicker, avatarHtml, parseAvatarValue } from "../../avatarPicker.js";
+import { avatarWithBadge, decorateScoreRow, friendCtx, withRelations } from "../../friendBadges.js";
 import { escapeHtml } from "../../utils.js";
+import { secretBanner, SECRET_TEXTS } from "../../secretBanner.js";
 import { renderSeatClaim } from "../../seatClaim.js";
 import { openLightbox } from "../../lightbox.js";
+import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
 import { startRecording, recordingErrorMessage, createPlayButton, stopAllAudio } from "../../audioTools.js";
 import {
   clearClaimRequests,
   closePlayersPanel,
-  openPlayersPanel,
   refreshPlayersPanel,
   syncClaimRequests,
 } from "../../hostTools.js";
@@ -31,29 +34,6 @@ async function leaveFinishedRoom(state, token, code) {
       await api.discardRoom(code, token);
     } catch (e) {
       // best effort: the sweep removes it shortly anyway
-    }
-  }
-  clearSession(code);
-  navigate("/");
-  return true;
-}
-
-async function leaveRoom(state, token, code) {
-  let authenticated = false;
-  try {
-    authenticated = Boolean((await authApi.session()).authenticated);
-  } catch (e) {
-    authenticated = false;
-  }
-  if (!authenticated) {
-    const ok = confirm("Если вы выйдете, комната будет потеряна — сохранить её можно только под аккаунтом. Выйти?");
-    if (!ok) return false;
-    if (state.me.isHost) {
-      try {
-        await api.discardRoom(code, token);
-      } catch (e) {
-        // best-effort cleanup — still leave even if this fails
-      }
     }
   }
   clearSession(code);
@@ -94,13 +74,12 @@ function avatarsRow(players, className = "mr-avatars") {
 // ---- the page ----
 
 export function mountMirageRoomPage(container, code) {
+  closeGameMenu();
   let pollTimer = null;
   let stopped = false;
   let lastState = null;
   let lastStatus = null;
   let sessionToken = null;
-  let menuOpen = false;
-  let closeArmedUntil = 0; // "close the room for everyone" needs a second tap
   let lastKey = null;
   let updater = null;
   // what a player is in the middle of, kept across redraws
@@ -115,6 +94,8 @@ export function mountMirageRoomPage(container, code) {
   let introTimers = []; // the shuffle-and-flip when everybody has put a card down
   let seenRound = 0;
   let votedPending = false; // the last vote has just come in: show «Все проголосовали!»
+  let placedPending = false; // the storyteller has just put the card down: toast for the others
+  let revealAnim = false; // the votes have just come in: the votes fly to the cards, then the real card is turned
   let introPending = false; // everybody has just put a card down: play the shuffle and flip
   let seenPlaced = new Set(); // cards already on the table (so only a new one drops in)
 
@@ -142,9 +123,9 @@ export function mountMirageRoomPage(container, code) {
 
   // A tap anywhere outside the open menu closes it.
   function closeMenuOnOutsideTap(e) {
-    if (!menuOpen) return;
+    if (!gameMenuIsOpen()) return;
     if (e.target.closest(".pl-menu") || e.target.closest(".pl-menu-btn")) return;
-    menuOpen = false;
+    closeGameMenu();
     const host = document.querySelector(".pl-top-host");
     if (host && lastState) drawTopBar(host, lastState, sessionToken);
   }
@@ -178,7 +159,7 @@ export function mountMirageRoomPage(container, code) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: 0,
-      title: `Комната ${code}`,
+      title: `Игра ${code}`,
       onBack: () => navigate("/"),
     });
 
@@ -269,8 +250,8 @@ export function mountMirageRoomPage(container, code) {
 
   // The result of a round is shown in two steps; the step belongs to the round.
   function resultStepFor(m) {
-    if (resultStep.round !== m.roundNumber) resultStep = { round: m.roundNumber, step: 1 };
-    return resultStep;
+    // The host moves everybody on, so the step comes from the server.
+    return { round: m.roundNumber, step: m.result && m.result.step === 2 ? 2 : 1 };
   }
 
   // What the screen shows changes only when this key changes; between changes
@@ -307,13 +288,17 @@ export function mountMirageRoomPage(container, code) {
         const state = await mirageApi.getState(code, token);
         apply(state, token);
       } catch (e) {
+        if (e.removed) {
+          teardownView();
+          if (showGoneScreen(container, code, e)) return;
+        }
         // Only a definitive "you're not in this room" ends the session —
         // a dropped connection has no e.status and just retries next tick.
         if (e.status === 401 || e.status === 403 || e.status === 404) {
           clearSession(code);
           teardownView();
           container.innerHTML = `<div class="screen center-screen"><p class="error-msg">${escapeHtml(
-            lastStatus === "finished" ? "Игра завершена, комната закрыта" : e.message
+            lastStatus === "finished" ? "Игра завершена" : e.message
           )}</p><button class="btn" id="back-home">На главную</button></div>`;
           const backBtn = document.getElementById("back-home");
           if (backBtn) backBtn.addEventListener("click", () => navigate("/"));
@@ -328,6 +313,7 @@ export function mountMirageRoomPage(container, code) {
   function apply(state, token) {
     lastState = state;
     lastStatus = state.room.status;
+    watchDepartures(state, code);
     if (state.me.isHost) {
       syncClaimRequests({ code, token, claims: state.pendingClaims });
       refreshPlayersPanel();
@@ -365,132 +351,50 @@ export function mountMirageRoomPage(container, code) {
   // ---- the top bar ----
 
   function drawTopBar(host, state, token) {
-    host.innerHTML = "";
-    const bar = el("div", "pl-top");
-    bar.appendChild(
-      el(
-        "div",
-        "pl-me",
-        `<span class="pl-me-avatar">${avatarHtml(state.me)}</span><span class="pl-me-name">${escapeHtml(state.me.name)}</span>`
-      )
-    );
-    const toggle = el("button", "pl-menu-btn");
-    toggle.type = "button";
-    toggle.setAttribute("aria-label", "Меню комнаты");
-    toggle.setAttribute("aria-expanded", String(menuOpen));
-    toggle.textContent = "⚙️";
-    toggle.addEventListener("click", () => {
-      menuOpen = !menuOpen;
-      drawTopBar(host, state, token);
-    });
-    bar.appendChild(toggle);
-    host.appendChild(bar);
-    if (!menuOpen) return;
-
-    const menu = el("div", "pl-menu");
-    const item = (text, onClick, className) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      if (className) b.className = className;
-      b.textContent = text;
-      b.addEventListener("click", onClick);
-      menu.appendChild(b);
-      return b;
-    };
-    const closeMenu = () => {
-      menuOpen = false;
-      drawTopBar(host, state, token);
-    };
-
-    const playing = state.room.status === "playing";
-    // In the lobby the player list on the screen already does this.
-    if (state.me.isHost && playing) {
-      item("👥 Игроки", () => {
-        closeMenu();
-        openPlayersPanel({
-          code,
-          token,
-          getState: () => lastState,
-          onChanged: async () => {
-            lastState = await mirageApi.getState(code, token);
-            lastKey = null;
-            apply(lastState, token);
-          },
-        });
-      });
-    }
-    const phase = state.mirage && state.mirage.phase;
+    const m = state.mirage;
+    const phase = m && m.phase;
     const SKIP_TEXT = {
       clue: "Передать ход следующему игроку?",
       pick: "Положить карты за тех, кто ещё не выбрал?",
       vote: "Подвести итоги, не дожидаясь тех, кто не проголосовал?",
     };
+    const extraItems = [];
     if (state.me.isHost && SKIP_TEXT[phase]) {
-      item("⏭ Не ждать отставших", async () => {
-        if (!confirm(SKIP_TEXT[phase])) return;
-        closeMenu();
-        try {
-          await mirageApi.skip(code, token);
-          await refresh();
-        } catch (e) {
-          alert(e.message);
-        }
-      });
-    }
-    if (state.me.isHost && playing) {
-      item("🏁 Завершить игру", async () => {
-        if (!confirm("Завершить игру и показать итоги?")) return;
-        closeMenu();
-        try {
-          await mirageApi.end(code, token);
-          await refresh();
-        } catch (e) {
-          alert(e.message);
-        }
-      });
-    }
-    item(
-      "🚪 Выйти из комнаты",
-      async function () {
-        this.disabled = true;
-        const left = await leaveRoom(state, token, code);
-        if (!left) this.disabled = false;
-      },
-      "danger"
-    );
-    // the most drastic action goes last
-    if (state.me.isHost) {
-      const armed = Date.now() < closeArmedUntil;
-      const closeBtn = item(
-        armed ? "⚠️ Точно закрыть для всех?" : "🗑 Закрыть комнату",
-        async function () {
-          if (Date.now() >= closeArmedUntil) {
-            closeArmedUntil = Date.now() + 6000;
-            drawTopBar(host, state, token);
-            return;
-          }
-          this.disabled = true;
+      extraItems.push({
+        text: "⏭ Не ждать отставших",
+        run: async () => {
+          if (!confirm(SKIP_TEXT[phase])) return;
           try {
-            await api.discardRoom(code, token);
-            clearSession(code);
-            navigate("/");
+            await mirageApi.skip(code, token);
+            await refresh();
           } catch (e) {
-            closeArmedUntil = 0;
             alert(e.message);
-            this.disabled = false;
           }
         },
-        "danger"
-      );
-      closeBtn.disabled = false;
+      });
     }
-    host.appendChild(menu);
+    drawGameBar(host, {
+      gameType: "mirage",
+      code,
+      token,
+      state,
+      roundText: m && m.roundNumber ? `Раунд ${m.roundNumber}` : null,
+      getState: () => lastState,
+      onChanged: async () => {
+        lastState = await mirageApi.getState(code, token);
+        lastKey = null;
+        apply(lastState, token);
+      },
+      endGame: () => mirageApi.end(code, token),
+      extraItems,
+    });
   }
 
   // ---- drawing a screen ----
 
   function playersMap(state) {
-    return Object.fromEntries(state.players.map((pl) => [pl.id, pl]));
+    // those who left are still named in the results of the rounds they took part in
+    return Object.fromEntries(state.players.concat(state.leftPlayers || []).map((pl) => [pl.id, pl]));
   }
 
   function renderFull(state, token) {
@@ -510,6 +414,7 @@ export function mountMirageRoomPage(container, code) {
     if (state.room.status === "lobby") return renderLobby(wrap, state, token);
     const m = state.mirage;
     if (!m) return;
+    if (m.phase === "pick" && before.phase === "clue" && before.round === m.roundNumber && !m.isStoryteller) placedPending = true;
     if (m.phase === "vote" && before.phase === "pick" && before.round === m.roundNumber) introPending = true;
     if (m.phase === "result" && before.phase === "vote" && before.round === m.roundNumber) votedPending = true;
     if (state.room.status === "finished" || m.phase === "finished") return renderFinished(wrap, state, token, m);
@@ -523,33 +428,53 @@ export function mountMirageRoomPage(container, code) {
     renderLobbyView(wrap, state, token, code, {
       roomPath: `/mirage/r/${code}`,
       gameTitle: "Миражи",
-      showSteps: true,
+      showSteps: false,
       startGame: () => mirageApi.start(code, token),
-      notes: [
-        `🃏 Играют от ${state.minPlayers} человек. Нужно набрать 30 очков.`,
-        m.oneRoom ? "🗣 Режим «мы в одной комнате»: ассоциацию говорят вслух." : "",
-      ].filter(Boolean),
+      notes: [`🃏 Играют от ${state.minPlayers} человек. Нужно набрать 30 очков.`],
     });
-    if (state.me.isHost) {
-      const cta = wrap.querySelector(".wz-cta");
-      const toggle = el(
-        "label",
-        "mr-toggle",
-        `<input type="checkbox"><span>Мы сидим в одной комнате<small>Ассоциацию говорят вслух, писать и записывать её не нужно</small></span>`
-      );
-      const input = toggle.querySelector("input");
-      input.checked = Boolean(m.oneRoom);
-      input.addEventListener("change", async () => {
-        try {
-          await mirageApi.settings(code, token, input.checked);
-          await refresh();
-        } catch (e) {
-          alert(e.message);
-          input.checked = !input.checked;
-        }
+    // The mode under the invitation: the host can change it, the others see it.
+    const modes = [
+      { icon: "🌐", name: "На расстоянии", text: "Каждый у себя: пишем ассоциацию или записываем голосом" },
+      { icon: "🗣", name: "Сидим рядом", text: "Говорим ассоциацию вслух, писать не нужно" },
+    ];
+    const cur = modes[m.oneRoom ? 1 : 0];
+    const hostPl = state.players.find((pl) => pl.isHost);
+    const chip = el(
+      "div",
+      "mm-chip" + (state.me.isHost ? "" : " ro"),
+      `<span>${cur.icon} ${escapeHtml(cur.name)}${state.me.isHost ? "" : ` · выбрал(а) ${escapeHtml(hostPl ? hostPl.name : "хост")}`}</span>${
+        state.me.isHost ? "<u>Сменить</u>" : ""
+      }`
+    );
+    const invite = wrap.querySelector(".wz-invite");
+    if (invite && invite.parentNode) invite.parentNode.insertBefore(chip, invite.nextSibling);
+    if (!state.me.isHost) return;
+    chip.addEventListener("click", () => {
+      const overlay = el("div", "mm-overlay");
+      const sheet = el("div", "mm-sheet", `<div class="mm-sheet-t">Где вы сидите?</div><div class="mm-seg"></div><p class="mm-hint"></p>`);
+      const segEl = sheet.querySelector(".mm-seg");
+      sheet.querySelector(".mm-hint").textContent = cur.text;
+      const close = () => overlay.remove();
+      modes.forEach((mode, i) => {
+        const btn = el("button", Number(Boolean(m.oneRoom)) === i ? "on" : "", `${mode.icon} ${escapeHtml(mode.name)}`);
+        btn.type = "button";
+        btn.addEventListener("click", async () => {
+          try {
+            if (Boolean(i) !== Boolean(m.oneRoom)) await mirageApi.settings(code, token, Boolean(i));
+            close();
+            await refresh();
+          } catch (e) {
+            alert(e.message);
+          }
+        });
+        segEl.appendChild(btn);
       });
-      if (cta && cta.parentNode) cta.parentNode.insertBefore(toggle, cta);
-    }
+      overlay.appendChild(sheet);
+      overlay.addEventListener("click", (e) => {
+        if (e.target === overlay) close();
+      });
+      wrap.appendChild(overlay);
+    });
   }
 
   // The round number, who is telling and everybody's points.
@@ -672,6 +597,10 @@ export function mountMirageRoomPage(container, code) {
       seenPlaced = new Set();
       tableStrip(wrap, emptySlots(state), state);
       wrap.appendChild(el("div", "mr-hint", "Ваши карты, тап: рассмотреть"));
+      {
+        const secret = secretBanner(code, SECRET_TEXTS.mirage);
+        if (secret) wrap.appendChild(secret);
+      }
       wrap.appendChild(handRibbon(m, { selectable: false }));
       wrap.appendChild(el("div", "mr-deck", `В колоде ещё ${m.deckLeft}`));
       return;
@@ -690,6 +619,10 @@ export function mountMirageRoomPage(container, code) {
       const hasClue = m.oneRoom || draft.text.trim() || m.clueAudioUrl;
       cta.disabled = !(draft.cardId && hasClue);
     };
+    {
+      const secret = secretBanner(code, SECRET_TEXTS.mirage);
+      if (secret) wrap.appendChild(secret);
+    }
     wrap.appendChild(
       handRibbon(m, {
         selectable: true,
@@ -738,13 +671,17 @@ export function mountMirageRoomPage(container, code) {
   // The clue can also be said into the microphone (up to 15 seconds).
   function recorderBlock(m, token) {
     const box = el("div", "mr-rec");
+    let tickEl = null; // the seconds counter; only its text changes while recording
+    const tickText = () => `● Запись ${Math.floor(recSeconds)} с из ${MAX_CLUE_SECONDS}`;
     function draw() {
+      tickEl = null;
       box.innerHTML = "";
       if (recStatus === "recording") {
         const stopBtn = el("button", "btn mr-rec-stop", "⏹ Готово");
         stopBtn.type = "button";
         stopBtn.addEventListener("click", () => recHandle && recHandle.stop());
-        box.appendChild(el("span", "mr-rec-dot", `● Запись ${Math.floor(recSeconds)} с из ${MAX_CLUE_SECONDS}`));
+        tickEl = el("span", "mr-rec-dot", tickText());
+        box.appendChild(tickEl);
         box.appendChild(stopBtn);
       } else if (recStatus === "starting" || recStatus === "saving") {
         box.appendChild(el("span", "mr-rec-dot", recStatus === "saving" ? "Сохраняем запись…" : "Включаем микрофон…"));
@@ -779,7 +716,9 @@ export function mountMirageRoomPage(container, code) {
           maxSeconds: MAX_CLUE_SECONDS,
           onTick: (s) => {
             recSeconds = s;
-            if (recStatus === "recording") draw();
+            // Redrawing the whole block here replaced the «Готово» button every
+            // 100 ms, so a tap on it was lost. Only the counter text is updated.
+            if (recStatus === "recording" && tickEl) tickEl.textContent = tickText();
           },
         });
         recStatus = "recording";
@@ -820,7 +759,13 @@ export function mountMirageRoomPage(container, code) {
   function renderPick(wrap, state, token, m) {
     const byId = playersMap(state);
     const teller = byId[m.storytellerId];
-    wrap.appendChild(clueBox(m, teller));
+    const clueEl = clueBox(m, teller);
+    wrap.appendChild(clueEl);
+    if (placedPending) {
+      placedPending = false;
+      clueEl.classList.add("slide-in");
+      playPlaced(teller);
+    }
     if (m.roundNumber !== seenRound) {
       seenRound = m.roundNumber;
       seenPlaced = new Set();
@@ -848,6 +793,10 @@ export function mountMirageRoomPage(container, code) {
     const buttons = el("div", "mr-sheet-btns");
     buttons.append(no, yes);
     sheet.appendChild(buttons);
+    {
+      const secret = secretBanner(code, SECRET_TEXTS.mirage);
+      if (secret) wrap.appendChild(secret);
+    }
     const ribbon = handRibbon(all, {
       selectable: true,
       selected: placedId,
@@ -1030,6 +979,30 @@ export function mountMirageRoomPage(container, code) {
     at(flipped + 1700, finish);
   }
 
+  // The storyteller has put the card down: a toast slides in from the top for
+  // the others, the card drops onto the table, the phone buzzes once.
+  function playPlaced(teller) {
+    const toast = el(
+      "div",
+      "mr-toast",
+      `<span class="mr-toast-ic">🃏</span><span>${escapeHtml(teller ? teller.name : "Ведущий")} загадал(а) карту!<br><small>Теперь ваш ход</small></span>`
+    );
+    container.appendChild(toast);
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate(60);
+      } catch (e) {
+        // not every phone can vibrate
+      }
+    }
+    const done = () => {
+      toast.classList.add("out");
+      introTimers.push(setTimeout(() => toast.remove(), 400));
+    };
+    toast.addEventListener("click", done);
+    introTimers.push(setTimeout(done, 2600));
+  }
+
   // ---- the result of a round, in two steps ----
 
   // The last vote is in: a short stop with a banner before the result.
@@ -1058,6 +1031,7 @@ export function mountMirageRoomPage(container, code) {
     const step = resultStepFor(m);
     if (votedPending) {
       votedPending = false;
+      revealAnim = true;
       playVoted();
     }
     if (step.step === 1) return renderReveal(wrap, state, token, m, r, byId);
@@ -1065,48 +1039,142 @@ export function mountMirageRoomPage(container, code) {
   }
 
   function renderReveal(wrap, state, token, m, r, byId) {
+    const animate = revealAnim && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    revealAnim = false;
     wrap.appendChild(clueBox(m, byId[m.storytellerId]));
     const cards = r.cards.slice().sort((a, b) => a.pos - b.pos);
-    const grid = el("div", "mr-reveal");
-    cards.forEach((c) => {
-      const isTarget = c.cardId === r.targetCardId;
-      const owner = byId[c.ownerId];
-      const box = el(
-        "div",
-        "mr-rcard" + (isTarget ? " gold" : ""),
-        `<div class="mr-img"><img src="${c.url}" alt="Карта ${c.pos}"><span class="mr-num">${c.pos}</span></div>
-         <div class="mr-owner">${isTarget ? "⭐ " : ""}${escapeHtml(owner ? owner.name : "")}</div>
-         <div class="mr-voted">${
-           c.voterIds.length ? avatarsRow(c.voterIds.map((id) => byId[id]).filter(Boolean)) : '<small>без голосов</small>'
-         }</div>`
-      );
-      box.querySelector(".mr-img").addEventListener("click", () => openLightbox(cards.map((x) => x.url), cards.indexOf(c)));
-      grid.appendChild(box);
-    });
-    wrap.appendChild(grid);
-
+    const urls = cards.map((c) => c.url);
+    const target = cards.find((c) => c.cardId === r.targetCardId) || cards[0];
+    const teller = byId[target.ownerId] || byId[m.storytellerId];
     const total = cards.reduce((n, c) => n + c.voterIds.length, 0);
-    const right = (cards.find((c) => c.cardId === r.targetCardId) || { voterIds: [] }).voterIds.length;
+    const right = target.voterIds.length;
+    const voters = (ids) => ids.map((id) => byId[id]).filter(Boolean);
+
+    // the card that was meant, big (turned face down until the votes have landed)
+    const hero = el("div", "mr-hero");
+    hero.innerHTML = `<span class="mr-pill gold">⭐ Это была карта ${escapeHtml(teller ? teller.name : "ведущего")}</span>
+      <div class="mr-hero-card"><div class="mr-flip"><div class="mr-flip-in">
+        <div class="mr-flip-back"></div>
+        <div class="mr-flip-front"><img src="${target.url}" alt="Загаданная карта"><span class="mr-num">${target.pos}</span></div>
+      </div></div></div>`;
+    const heroCard = hero.querySelector(".mr-hero-card");
+    const flip = hero.querySelector(".mr-flip");
+    heroCard.addEventListener("click", () => {
+      if (flip.classList.contains("on")) openLightbox(urls, cards.indexOf(target));
+    });
+    const guessed = el("div", "mr-guessed");
+    guessed.innerHTML =
+      r.kind === "none"
+        ? `<span class="mr-pill bad">Никто не угадал</span>`
+        : `<span class="mr-pill ok">✔ ${r.kind === "all" ? "Угадали все" : `Угадали ${right} из ${total}`}</span>${voters(target.voterIds)
+            .map(
+              (pl) =>
+                `<span class="mr-guesser"><span class="mr-av">${avatarHtml(pl)}</span>${escapeHtml(pl.name)}</span>`
+            )
+            .join("")}`;
+    hero.appendChild(guessed);
+    wrap.appendChild(hero);
+
+    // the other cards: whose they are and who voted for them
+    wrap.appendChild(el("div", "mr-others-t", "Остальные карты и кто за них голосовал"));
+    const others = el("div", "mr-others");
+    cards
+      .filter((c) => c !== target)
+      .forEach((c) => {
+        const owner = byId[c.ownerId];
+        const box = el(
+          "div",
+          "mr-ocard",
+          `<div class="mr-img"><img src="${c.url}" alt="Карта ${c.pos}"><span class="mr-num">${c.pos}</span></div>
+           <div class="mr-owner">${escapeHtml(owner ? owner.name : "")}</div>
+           <div class="mr-voted">${
+             c.voterIds.length
+               ? voters(c.voterIds)
+                   .map((pl) => `<span class="mr-av" data-voter="1" title="${escapeHtml(pl.name)}">${avatarHtml(pl)}</span>`)
+                   .join("")
+               : "<small>никто</small>"
+           }</div>`
+        );
+        box.querySelector(".mr-img").addEventListener("click", () => openLightbox(urls, cards.indexOf(c)));
+        others.appendChild(box);
+      });
+    wrap.appendChild(others);
+
     const text = {
       partial: `Угадали ${right} из ${total}: загадывающему +3.`,
       all: "Угадали все: загадывающему очков нет, а каждому отгадавшему +1.",
       none: "Никто не угадал: загадывающему очков нет, каждому проголосовавшему +1.",
     }[r.kind];
     wrap.appendChild(p("tagline", text));
-    const next = el("button", "wz-cta");
-    next.type = "button";
-    next.textContent = "Дальше: очки";
-    next.addEventListener("click", () => {
-      resultStep = { round: m.roundNumber, step: 2 };
-      lastKey = null;
-      apply(lastState, token);
+    if (state.me.isHost) {
+      const next = el("button", "wz-cta");
+      next.type = "button";
+      next.textContent = "Дальше: очки";
+      next.addEventListener("click", () => act(next, () => mirageApi.showPoints(code, token, m.roundNumber)));
+      wrap.appendChild(next);
+    } else {
+      wrap.appendChild(p("wz-note", "Хост покажет очки, когда все рассмотрят карты."));
+    }
+
+    const finalState = () => {
+      flip.classList.add("on");
+      heroCard.classList.add("gold");
+      others.classList.add("dim");
+      hero.classList.remove("pre");
+    };
+    if (!animate) return finalState();
+
+    // The votes fly up from the bottom of the screen to the cards they went to;
+    // then the meant card turns over and glows, the others fade back.
+    hero.classList.add("pre");
+    const START = 2000; // after the «Все проголосовали!» banner
+    const chips = [...wrap.querySelectorAll("[data-voter]")];
+    const anims = chips.map((chip, k) => {
+      const rc = chip.getBoundingClientRect();
+      const dx = window.innerWidth / 2 + (k - (chips.length - 1) / 2) * 40 - (rc.left + rc.width / 2);
+      const dy = window.innerHeight - 30 - (rc.top + rc.height / 2);
+      return chip.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px) scale(.6)`, opacity: 0 },
+          { transform: `translate(${dx * 0.6}px, ${dy * 0.6}px) scale(.9)`, opacity: 1, offset: 0.3 },
+          { transform: "none", opacity: 1 },
+        ],
+        { duration: 900, delay: START + k * 260, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" }
+      );
     });
-    wrap.appendChild(next);
+    const end = START + chips.length * 260 + 900;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      introTimers.forEach((id) => clearTimeout(id));
+      introTimers = [];
+      anims.forEach((a) => a.cancel());
+      finalState();
+    };
+    introTimers.push(setTimeout(() => flip.classList.add("on"), end + 100));
+    introTimers.push(
+      setTimeout(() => {
+        finalState();
+        done = true;
+        if (navigator.vibrate) {
+          try {
+            navigator.vibrate(60);
+          } catch (e) {
+            // not every phone can vibrate
+          }
+        }
+      }, end + 800)
+    );
+    wrap.addEventListener("click", () => !done && finish());
   }
 
   function renderPoints(wrap, state, token, m, r, byId) {
     wrap.appendChild(heading("Очки за раунд"));
-    const players = state.players.filter((pl) => !pl.isDisplay).sort((a, b) => b.totalScore - a.totalScore);
+    const players = state.players
+      .filter((pl) => !pl.isDisplay)
+      .concat((state.leftPlayers || []).filter((pl) => r.gains[pl.id]))
+      .sort((a, b) => b.totalScore - a.totalScore);
     const list = el("div", "mr-points");
     players.forEach((pl) => {
       const g = r.gains[pl.id] || { points: 0, reasons: [] };
@@ -1116,7 +1184,7 @@ export function mountMirageRoomPage(container, code) {
         "div",
         "mr-prow" + (pl.id === state.me.id ? " me" : ""),
         `<div class="mr-prow-top"><span class="mr-av">${avatarHtml(pl)}</span>
-           <span class="mr-prow-who"><b>${escapeHtml(pl.name)}</b><small>${
+           <span class="mr-prow-who"><b>${escapeHtml(pl.name)}${leftMark(pl)}</b><small>${
              g.reasons.length ? escapeHtml(g.reasons.join(", ")) : "в этом раунде без очков"
            }</small></span>
            <span class="mr-gain">${g.points ? signed(g.points) : "0"}</span></div>
@@ -1137,17 +1205,24 @@ export function mountMirageRoomPage(container, code) {
     btn.addEventListener("click", () =>
       act(btn, () => mirageApi.advance(code, token, m.roundNumber))
     );
-    if (!m.gameOver && nextTeller) wrap.appendChild(p("tagline", `Дальше загадывает ${nextTeller.name}.`));
-    wrap.appendChild(btn);
+    if (!m.gameOver && nextTeller && all.some((pl) => pl.id === m.storytellerId)) wrap.appendChild(p("tagline", `Дальше загадывает ${nextTeller.name}.`));
+    if (state.me.isHost) wrap.appendChild(btn);
+    else wrap.appendChild(p("wz-note", m.gameOver ? "Хост покажет итоги игры." : "Хост начнёт следующий раунд."));
   }
 
   // ---- the end ----
 
   function renderFinished(wrap, state, token, m) {
-    const players = state.players.filter((pl) => !pl.isDisplay).sort((a, b) => b.totalScore - a.totalScore);
-    const top = players.length ? players[0].totalScore : 0;
-    const winners = players.filter((pl) => pl.totalScore === top && top > 0);
+    // those who left stay in the table, marked «вышел»
+    const players = withRelations(state, state.players.filter((pl) => !pl.isDisplay).concat(state.leftPlayers || [])).sort(
+      (a, b) => b.totalScore - a.totalScore
+    );
+    const contenders = players.filter((pl) => !pl.left);
+    const top = contenders.length ? contenders[0].totalScore : 0;
+    const winners = contenders.filter((pl) => pl.totalScore === top && top > 0);
     wrap.appendChild(heading("Игра окончена"));
+    const endNote = endBanner(state);
+    if (endNote) wrap.appendChild(endNote);
     wrap.appendChild(el("div", "mr-trophy", "🏆"));
     wrap.appendChild(
       p(
@@ -1167,18 +1242,20 @@ export function mountMirageRoomPage(container, code) {
         rank = i + 1;
         prev = pl.totalScore;
       }
-      board.appendChild(
-        el(
-          "div",
-          "hat-board-row" + (pl.id === state.me.id ? " mine" : ""),
-          `<span class="hat-rank">${MEDALS[rank] && pl.totalScore > 0 ? MEDALS[rank] : rank}</span>
-           <span class="hat-team-avatars"><span>${avatarHtml(pl)}</span></span>
-           <span class="hat-board-who"><b>${escapeHtml(pl.name)}</b></span>
+      const boardRow = el(
+        "div",
+        "hat-board-row" + (pl.id === state.me.id ? " mine" : ""),
+        `<span class="hat-rank">${MEDALS[rank] && pl.totalScore > 0 ? MEDALS[rank] : rank}</span>
+           <span class="hat-team-avatars"><span>${avatarWithBadge(pl)}</span></span>
+           <span class="hat-board-who"><b>${escapeHtml(pl.name)}${leftMark(pl)}</b></span>
            <span class="hat-board-points">${pl.totalScore}</span>`
-        )
       );
+      decorateScoreRow(boardRow, pl, friendCtx(state, code, token), { inline: true });
+      board.appendChild(boardRow);
     });
     wrap.appendChild(board);
+    const again = rematchButton("mirage", state, code, token);
+    if (again) wrap.appendChild(again);
     const leave = el("button", "wz-cta");
     leave.type = "button";
     leave.textContent = "Выйти";

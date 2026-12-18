@@ -29,15 +29,36 @@ export function prepareAudioShare(url, filename) {
 
 // Opens the share sheet with the audio file. Where the browser cannot share
 // files (a computer, an old phone) the file is saved instead.
-export async function shareAudioFile(url, filename, prepared) {
+export async function shareAudioFile(url, filename, prepared, text) {
   try {
     const file = await (prepared || fetchAudioFile(url, filename));
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: "Запись из PLYNGER" });
+      const data = { files: [file], title: "Запись из PLYNGER" };
+      if (text) data.text = text;
+      await navigator.share(data);
       return;
     }
   } catch (e) {
     if (e && e.name === "AbortError") return; // closed the share sheet
   }
   saveAudioFile(url, filename);
+}
+
+// Sends several recordings at once, [{ url, filename }]. Where the browser
+// cannot share files, they are saved one after another instead.
+export async function shareAllAudioFiles(items, text) {
+  if (items.length === 0) return;
+  if (items.length === 1) return shareAudioFile(items[0].url, items[0].filename, null, text);
+  try {
+    const files = await Promise.all(items.map((it) => fetchAudioFile(it.url, it.filename)));
+    if (navigator.canShare && navigator.canShare({ files })) {
+      const data = { files, title: "Записи из PLYNGER" };
+      if (text) data.text = text;
+      await navigator.share(data);
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+  }
+  items.forEach((it, i) => setTimeout(() => saveAudioFile(it.url, it.filename), i * 400));
 }

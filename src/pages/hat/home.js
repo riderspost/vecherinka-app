@@ -1,4 +1,5 @@
 import { authApi, hatApi } from "../../api.js";
+import { confirmLeaveForCreate } from "../../activeGame.js";
 import { saveSession, getDeviceId } from "../../storage.js";
 import { navigate } from "../../router.js";
 import { createAvatarPicker } from "../../avatarPicker.js";
@@ -7,7 +8,7 @@ import { escapeHtml } from "../../utils.js";
 
 // The same three steps as the other games played from several phones: rules,
 // who you are, then the room (its lobby is the third step).
-const TOTAL_STEPS = 3;
+const TOTAL_STEPS = 2;
 const SLIDES = [
   {
     emoji: "✍️",
@@ -40,7 +41,7 @@ export function renderHatHome(container) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: TOTAL_STEPS,
-      title: "Как играем",
+      title: "Правила",
       onBack: () => navigate("/"),
     });
 
@@ -149,7 +150,7 @@ export function renderHatHome(container) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "wz-cta";
-    btn.textContent = "Создать комнату";
+    btn.textContent = "Создать игру";
     btn.addEventListener("click", async () => {
       const name = nameInput.value.trim();
       if (!name) {
@@ -165,6 +166,10 @@ export function renderHatHome(container) {
       errorEl.textContent = "";
       try {
         const avatar = picker.getValue();
+        if (!(await confirmLeaveForCreate("Шляпа"))) {
+          btn.disabled = false;
+          return;
+        }
         const res = await hatApi.createRoom({ name, ...avatar, deviceId: getDeviceId() });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/hat/r/${res.code}`);
@@ -187,7 +192,7 @@ export function renderHatHome(container) {
     if (!authenticated) {
       const note = document.createElement("p");
       note.className = "wz-note";
-      note.innerHTML = `<a href="/account">Войдите в аккаунт</a>, и вернуться в комнату можно будет с любого телефона`;
+      note.innerHTML = `<a href="/account">Войдите в аккаунт</a>, и имя с аватаркой подставятся сами`;
       note.querySelector("a").addEventListener("click", (e) => {
         e.preventDefault();
         navigate("/account");

@@ -16,6 +16,9 @@ from .mailer import send_email
 from .seed_data import seed_prompts
 from .admin import admin_bp
 from .auth import auth_bp
+from .coins import coins_bp
+from .friends import friends_bp
+from .push import push_bp
 from .fanty_routes import fanty_bp
 from .fanty_seed import seed_fanty_content
 from .reverse_routes import reverse_bp
@@ -25,6 +28,13 @@ from .mirage_seed import seed_mirage_cards
 from . import mirage_game as mg
 from . import hat_game as hg
 from .seats import seats_bp
+from .active_game import active_bp
+from .relations import relations_bp, add_relations
+from . import online
+from .online import online_bp
+from .history import history_bp, record_room
+from .moderation import moderation_bp, cleanup_if_due
+from .moderation_admin import mod_admin_bp
 from .reverse_seed import seed_reverse_blocks
 from .rooms_common import (
     BASE_DIR,
@@ -36,6 +46,9 @@ from .rooms_common import (
     clean_str,
     get_room_or_404,
     get_player_or_404,
+    gone_response,
+    results_extras,
+    set_end_reason,
     player_public,
     players_with_presence,
     pending_claims,
@@ -58,11 +71,20 @@ app = Flask(__name__, static_folder=None)
 register_app(app)
 app.register_blueprint(admin_bp)
 app.register_blueprint(auth_bp)
+app.register_blueprint(coins_bp)
+app.register_blueprint(friends_bp)
+app.register_blueprint(push_bp)
 app.register_blueprint(fanty_bp)
 app.register_blueprint(reverse_bp)
 app.register_blueprint(hat_bp)
 app.register_blueprint(mirage_bp)
 app.register_blueprint(seats_bp)
+app.register_blueprint(active_bp)
+app.register_blueprint(relations_bp)
+app.register_blueprint(online_bp)
+app.register_blueprint(history_bp)
+app.register_blueprint(moderation_bp)
+app.register_blueprint(mod_admin_bp)
 
 
 def _load_secret_key():
@@ -133,6 +155,7 @@ def _sweep_abandoned_rooms(db):
 def _sweep_before_request():
     if request.path.startswith("/api") or request.path.startswith("/admin/api"):
         _sweep_abandoned_rooms(get_db())
+        cleanup_if_due(get_db())
 
 
 @app.route("/api/contact", methods=["POST"])
@@ -189,6 +212,7 @@ def create_room():
             data.get("avatarValue"),
             created_by_user_id=session.get("user_id"),
             device_id=data.get("deviceId"),
+            visibility=data.get("visibility"),
         )
     except RoomError as e:
         return error(e.message, e.status)
@@ -229,14 +253,14 @@ def resume_room(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     player = db.execute(
         "SELECT * FROM players WHERE room_id = ? AND user_id = ? AND is_display = 0 AND left_at IS NULL"
         " ORDER BY is_host DESC",
         (room["id"], user_id),
     ).fetchone()
     if not player:
-        return error("Вы не участвуете в этой комнате", 404)
+        return error("Вы не участвуете в этой игре", 404)
     return jsonify({"token": player["token"], "playerId": player["id"]})
 
 
@@ -252,7 +276,7 @@ def taken_emojis(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     result = {
         "taken": taken_emojis_for_room(db, room["id"]),
         "gameType": room["game_type"],
@@ -270,7 +294,7 @@ def join_room(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
 
     data = request.get_json(silent=True) or {}
     is_display = bool(data.get("isDisplay"))
@@ -281,7 +305,7 @@ def join_room(code):
     if not is_display and room["status"] != "lobby" and not mid_game_allowed:
         return error("Игра уже началась, подключиться нельзя")
     if not is_display and room["device_mode"] == "local":
-        return error("Эта комната только для локальных игроков — попросите организатора добавить вас")
+        return error("В этой игре играют с одного телефона: попросите ведущего добавить вас")
 
     device_id = data.get("deviceId")
     # A "test tab" (extra player on the same device, see src/devTools.js) is
@@ -301,14 +325,19 @@ def join_room(code):
         and room["game_type"] in ("sentence", "reverse", "hat", "mirage")
         and device_already_in_room(db, room["id"], device_id)
     ):
-        return error("С этого устройства уже есть игрок в этой комнате")
+        return error("С этого устройства уже есть игрок в этой игре")
 
     if not is_display and room["game_type"] == "hat":
         seated = db.execute(
             "SELECT COUNT(*) AS c FROM players WHERE room_id = ? AND is_display = 0 AND left_at IS NULL", (room["id"],)
         ).fetchone()["c"]
         if seated >= hg.MAX_PLAYERS:
-            return error(f"В комнате уже {hg.MAX_PLAYERS} игроков — это максимум для «Шляпы»")
+            return error(f"В игре уже {hg.MAX_PLAYERS} игроков — это максимум для «Шляпы»")
+
+    try:
+        online.check_join(db, room, session.get("user_id"), is_display)
+    except RoomError as e:
+        return error(e.message, e.status)
 
     gender = None
     if not is_display and room["game_type"] == "fanty":
@@ -349,36 +378,40 @@ def _build_state(db, room, player):
             "status": room["status"],
             "currentRound": room["current_round"],
             "totalRounds": game.TOTAL_ROUNDS,
+            **online.room_extras(room),
         },
-        "players": players_with_presence(players),
+        "players": add_relations(
+            db, players_with_presence(players), players, player, with_games=room["visibility"] == "open"
+        ),
         "me": player_public(player),
         "canStart": room["status"] == "lobby" and active_count >= game.MIN_PLAYERS,
         "minPlayers": game.MIN_PLAYERS,
     }
+    state.update(results_extras(db, room))
     if player["is_host"]:
         state["pendingClaims"] = pending_claims(db, room["id"])
 
     if room["status"] == "answering":
+        active_players = game.get_active_players(db, room["id"])
+        players_breakdown = []
+        total_answered = 0
+        total_needed = 0
+        for p in active_players:
+            rows = game.player_round_prompts(db, room["id"], room["current_round"], p["id"])
+            answered_count = sum(1 for r in rows if r["answered"])
+            players_breakdown.append(
+                {
+                    "playerId": p["id"],
+                    "name": p["name"],
+                    "avatarType": p["avatar_type"],
+                    "avatarValue": p["avatar_value"],
+                    "answered": answered_count,
+                    "total": len(rows),
+                }
+            )
+            total_answered += answered_count
+            total_needed += len(rows)
         if player["is_display"]:
-            active_players = game.get_active_players(db, room["id"])
-            players_breakdown = []
-            total_answered = 0
-            total_needed = 0
-            for p in active_players:
-                rows = game.player_round_prompts(db, room["id"], room["current_round"], p["id"])
-                answered_count = sum(1 for r in rows if r["answered"])
-                players_breakdown.append(
-                    {
-                        "playerId": p["id"],
-                        "name": p["name"],
-                        "avatarType": p["avatar_type"],
-                        "avatarValue": p["avatar_value"],
-                        "answered": answered_count,
-                        "total": len(rows),
-                    }
-                )
-                total_answered += answered_count
-                total_needed += len(rows)
             state["answering"] = {
                 "answered": total_answered,
                 "total": total_needed,
@@ -395,6 +428,9 @@ def _build_state(db, room, player):
                 "answeredCount": len(rows) - len(remaining),
                 "totalCount": len(rows),
                 "waiting": current is None,
+                # who is still writing: only names, avatars and counts, never the answers
+                "players": players_breakdown,
+                "myId": player["id"],
             }
 
     elif room["status"] == "voting":
@@ -451,14 +487,14 @@ def _build_state(db, room, player):
 
     elif room["status"] == "round_results":
         rows = db.execute(
-            """SELECT p.id AS player_id, p.name, p.avatar_type, p.avatar_value,
+            """SELECT p.id AS player_id, p.name, p.avatar_type, p.avatar_value, p.left_at,
                       COALESCE(SUM(s.points), 0) AS round_points
                FROM players p
                LEFT JOIN submissions s ON s.player_id = p.id
                    AND s.round_prompt_id IN (
                        SELECT id FROM round_prompts WHERE room_id = ? AND round_number = ?
                    )
-               WHERE p.room_id = ? AND p.is_display = 0 AND p.left_at IS NULL
+               WHERE p.room_id = ? AND p.is_display = 0 AND (p.left_at IS NULL OR p.left_in_game = 1)
                GROUP BY p.id
                ORDER BY round_points DESC""",
             (room["id"], room["current_round"], room["id"]),
@@ -472,6 +508,7 @@ def _build_state(db, room, player):
                     "avatarType": r["avatar_type"],
                     "avatarValue": r["avatar_value"],
                     "points": r["round_points"],
+                    "left": r["left_at"] is not None,
                 }
                 for r in rows
             ],
@@ -479,8 +516,9 @@ def _build_state(db, room, player):
 
     elif room["status"] == "overall_results":
         leaderboard = db.execute(
-            """SELECT id, name, avatar_type, avatar_value, total_score FROM players
-               WHERE room_id = ? AND is_display = 0 AND left_at IS NULL ORDER BY total_score DESC""",
+            """SELECT id, name, avatar_type, avatar_value, total_score, left_at FROM players
+               WHERE room_id = ? AND is_display = 0 AND (left_at IS NULL OR left_in_game = 1)
+               ORDER BY total_score DESC""",
             (room["id"],),
         ).fetchall()
         state["overallResults"] = {
@@ -492,6 +530,7 @@ def _build_state(db, room, player):
                     "avatarType": r["avatar_type"],
                     "avatarValue": r["avatar_value"],
                     "totalScore": r["total_score"],
+                    "left": r["left_at"] is not None,
                 }
                 for r in leaderboard
             ],
@@ -499,8 +538,9 @@ def _build_state(db, room, player):
 
     elif room["status"] == "final_results":
         leaderboard = db.execute(
-            """SELECT id, name, avatar_type, avatar_value, total_score FROM players
-               WHERE room_id = ? AND is_display = 0 AND left_at IS NULL ORDER BY total_score DESC""",
+            """SELECT id, name, avatar_type, avatar_value, total_score, left_at FROM players
+               WHERE room_id = ? AND is_display = 0 AND (left_at IS NULL OR left_in_game = 1)
+               ORDER BY total_score DESC""",
             (room["id"],),
         ).fetchall()
         state["finalResults"] = {
@@ -511,6 +551,7 @@ def _build_state(db, room, player):
                     "avatarType": r["avatar_type"],
                     "avatarValue": r["avatar_value"],
                     "totalScore": r["total_score"],
+                    "left": r["left_at"] is not None,
                 }
                 for r in leaderboard
             ],
@@ -524,10 +565,11 @@ def room_state(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
-    player = get_player_or_404(db, room["id"], request.args.get("token"))
+        return error("Игра не найдена", 404)
+    token = request.args.get("token")
+    player = get_player_or_404(db, room["id"], token)
     if not player:
-        return error("Игрок не найден", 404)
+        return gone_response(db, room["id"], token) or error("Игрок не найден", 404)
     touch_player(db, player)
     return jsonify(_build_state(db, room, player))
 
@@ -537,7 +579,7 @@ def start_game(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -558,7 +600,7 @@ def advance_room(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -574,6 +616,25 @@ def advance_room(code):
         game.advance_after_overall_results(db, room)
     else:
         return error("Сейчас нет действия «далее»")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/rooms/<code>/end", methods=["POST"])
+def end_room(code):
+    """The host ends the game for everybody: all of them see the results of what was played."""
+    db = get_db()
+    room = get_room_or_404(db, code)
+    if not room or room["game_type"] != "sentence":
+        return error("Игра не найдена", 404)
+    data = request.get_json(silent=True) or {}
+    player = get_player_or_404(db, room["id"], data.get("token"))
+    if not player or not player["is_host"]:
+        return error("Только хост может завершить игру", 403)
+    if room["status"] in ("lobby", "final_results"):
+        return error("Игра сейчас не идёт")
+    db.execute("UPDATE rooms SET status = 'final_results', end_reason = 'host' WHERE id = ?", (room["id"],))
+    db.commit()
+    record_room(db, room)
     return jsonify({"ok": True})
 
 
@@ -602,7 +663,7 @@ def submit_answer(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -645,7 +706,7 @@ def submit_vote(code):
     db = get_db()
     room = get_room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:

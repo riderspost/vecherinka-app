@@ -8,6 +8,7 @@ import { createPhotoThumb, createPendingPhotoThumb } from "../../photoThumb.js";
 import { GAME_MODES, locationLabel, categoryLabel, pickModeLabel } from "./constants.js";
 import { createGenderPicker } from "./genderPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
+import { drawGameBar, showGoneScreen, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
 import { openBottomSheet } from "../../swipeSheet.js";
 import { createShareBlock } from "../../shareBlock.js";
 import { enableSound, isSoundOn, playSpin, playChime, playBuzzer } from "./tvSound.js";
@@ -56,31 +57,6 @@ async function leaveFinishedRoom(state, token, code) {
 }
 
 
-async function leaveRoom(state, token, code) {
-  let authenticated = false;
-  try {
-    authenticated = Boolean((await authApi.session()).authenticated);
-  } catch (e) {
-    authenticated = false;
-  }
-  if (!authenticated) {
-    const ok = confirm(
-      "Если вы выйдете, комната будет потеряна — сохранить её можно только под аккаунтом. Выйти?"
-    );
-    if (!ok) return false;
-    if (state.me.isHost) {
-      try {
-        await fantyApi.discard(code, token);
-      } catch (e) {
-        // best-effort cleanup — still leave even if this fails
-      }
-    }
-  }
-  clearSession(code);
-  navigate("/");
-  return true;
-}
-
 function clockAdjustedStartedAt(fanty) {
   const startedAt = new Date(fanty.performanceStartedAt).getTime();
   if (!fanty.serverNow) return startedAt;
@@ -89,6 +65,7 @@ function clockAdjustedStartedAt(fanty) {
 }
 
 export function mountFantyRoomPage(container, code, opts) {
+  closeGameMenu();
   const asDisplay = Boolean(opts && opts.asDisplay);
   let pollTimer = null;
   let stopped = false;
@@ -98,13 +75,11 @@ export function mountFantyRoomPage(container, code, opts) {
   let musicStopTimeoutId = null;
   let musicFadeIntervalId = null;
   let currentAudio = null;
-  let menuOpen = false;
-  let closeArmedUntil = 0;
   let lastState = null;
+  let redrawTopBar = null; // set once the bar exists (it is defined while polling)
   let prevFantyPick = null;
   let photosByRound = null; // photos being added to the round in progress
   let recording = null; // the voice recording of the dare being performed here
-  let redrawTopBar = null; // set once the bar exists (it is defined while polling)
   let persistentCircleWrap = null;
   let persistentPage = null;
   let persistentWrap = null;
@@ -125,9 +100,9 @@ export function mountFantyRoomPage(container, code, opts) {
 
   // A tap anywhere outside the open menu closes it.
   function closeMenuOnOutsideTap(e) {
-    if (!menuOpen) return;
+    if (!gameMenuIsOpen()) return;
     if (e.target.closest(".pl-menu") || e.target.closest(".pl-menu-btn")) return;
-    menuOpen = false;
+    closeGameMenu();
     const host = document.querySelector(".pl-top-host");
     if (host && lastState && redrawTopBar) redrawTopBar(host, lastState, loadSession(code)?.token);
   }
@@ -156,7 +131,7 @@ export function mountFantyRoomPage(container, code, opts) {
       saveSession(code, { token: res.token, playerId: res.playerId });
       startPolling(res.token);
     } catch (e) {
-      container.innerHTML = `<div class="screen center-screen"><p class="error-msg">${lastState && lastState.room.status === "finished" ? "Игра завершена, комната закрыта" : e.message}</p></div>`;
+      container.innerHTML = `<div class="screen center-screen"><p class="error-msg">${lastState && lastState.room.status === "finished" ? "Игра завершена" : e.message}</p></div>`;
     }
   }
 
@@ -164,7 +139,7 @@ export function mountFantyRoomPage(container, code, opts) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: 0,
-      title: `Комната ${code}`,
+      title: `Игра ${code}`,
       onBack: () => navigate("/"),
     });
     const form = document.createElement("div");
@@ -262,6 +237,7 @@ export function mountFantyRoomPage(container, code, opts) {
             render(state, token);
           }
         } catch (e) {
+          if (showGoneScreen(container, code, e)) return;
           // Only a definitive "you're not in this room" response from the
           // server (room gone, player gone/removed) ends the session here.
           // A dropped wifi connection or a momentary server hiccup throws
@@ -280,100 +256,32 @@ export function mountFantyRoomPage(container, code, opts) {
     }
     tick();
 
+    // One phone for everybody: the header has the game, and a menu with stepping out,
+    // the TV link and (for the host) ending the game. Removing a player stays in the host's list.
     function drawTopBar(host, state, token) {
-      host.innerHTML = "";
-      const bar = document.createElement("div");
-      bar.className = "pl-top";
-      const me = document.createElement("div");
-      me.className = "pl-me";
-      const avatarWrap = document.createElement("span");
-      avatarWrap.className = "pl-me-avatar";
-      avatarWrap.appendChild(createAvatarElement(state.me));
-      const meName = document.createElement("span");
-      meName.className = "pl-me-name";
-      meName.textContent = state.me.name;
-      me.appendChild(avatarWrap);
-      me.appendChild(meName);
-      bar.appendChild(me);
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "pl-menu-btn";
-      toggle.setAttribute("aria-label", "Меню комнаты");
-      toggle.setAttribute("aria-expanded", String(menuOpen));
-      toggle.textContent = "⚙️";
-      toggle.addEventListener("click", () => {
-        menuOpen = !menuOpen;
-        drawTopBar(host, state, token);
-      });
-      bar.appendChild(toggle);
-      host.appendChild(bar);
-      if (!menuOpen) return;
-
-      const menu = document.createElement("div");
-      menu.className = "pl-menu";
       const displayUrl = `${window.location.origin}/fanty/r/${code}/display`;
-      const tvBtn = document.createElement("button");
-      tvBtn.type = "button";
-      tvBtn.textContent = "📺 Скопировать ссылку для ТВ-экрана";
-      tvBtn.addEventListener("click", () => {
-        navigator.clipboard.writeText(displayUrl).catch(() => {});
-        tvBtn.textContent = "✅ Ссылка скопирована";
-        setTimeout(() => {
-          menuOpen = false;
-          drawTopBar(host, state, token);
-        }, 900);
+      drawGameBar(host, {
+        gameType: "fanty",
+        code,
+        token,
+        state,
+        roundText: null,
+        noLeave: true,
+        getState: () => lastState,
+        openPlayers: state.room.status === "playing" ? () => openPlayersSheet(token) : null,
+        onChanged: async () => {
+          const fresh = await fantyApi.getState(code, token);
+          render(fresh, token);
+        },
+        endGame: () => fantyApi.end(code, token),
+        extraItems: [
+          {
+            text: "📺 Ссылка для ТВ-экрана",
+            run: () => navigator.clipboard.writeText(displayUrl).catch(() => {}),
+          },
+        ],
       });
-      if (state.me.isHost && state.room.status === "playing") {
-        const playersBtn = document.createElement("button");
-        playersBtn.type = "button";
-        playersBtn.textContent = "👥 Игроки";
-        playersBtn.addEventListener("click", () => {
-          menuOpen = false;
-          drawTopBar(host, state, token);
-          openPlayersSheet(token);
-        });
-        menu.appendChild(playersBtn);
-      }
-      menu.appendChild(tvBtn);
-
-      const leaveBtn = document.createElement("button");
-      leaveBtn.type = "button";
-      leaveBtn.className = "danger";
-      leaveBtn.textContent = "🚪 Выйти из комнаты";
-      leaveBtn.addEventListener("click", async () => {
-        leaveBtn.disabled = true;
-        const left = await leaveRoom(state, token, code);
-        if (!left) leaveBtn.disabled = false;
-      });
-      menu.appendChild(leaveBtn);
-
-      if (state.me.isHost) {
-        const closeBtn = document.createElement("button");
-        closeBtn.type = "button";
-        closeBtn.className = "danger";
-        closeBtn.textContent = Date.now() < closeArmedUntil ? "⚠️ Точно закрыть для всех?" : "🗑 Закрыть комнату";
-        closeBtn.addEventListener("click", async () => {
-          if (Date.now() >= closeArmedUntil) {
-            closeArmedUntil = Date.now() + 6000;
-            drawTopBar(host, state, token);
-            return;
-          }
-          closeBtn.disabled = true;
-          try {
-            await fantyApi.discard(code, token);
-            clearSession(code);
-            navigate("/");
-          } catch (e) {
-            closeArmedUntil = 0;
-            alert(e.message);
-            closeBtn.disabled = false;
-          }
-        });
-        menu.appendChild(closeBtn);
-      }
-      host.appendChild(menu);
     }
-
     redrawTopBar = drawTopBar;
 
     // The host's list of players during the game: remove someone, add a new
@@ -768,7 +676,7 @@ async function renderLobby(wrap, state, token, code, switchPlayer, lobbyUi) {
   const enough = players.length >= state.minPlayers && !state.needsBothGenders;
   const pct = Math.min(100, Math.round((players.length / state.minPlayers) * 100));
   wrap.innerHTML = `
-    <div class="wz-nav wz-nav-static"><b class="wz-title">Комната ${escapeHtml(code)}</b></div>
+    <div class="wz-nav wz-nav-static"><b class="wz-title">Игра ${escapeHtml(code)}</b></div>
     <div class="fanty-summary-card">
       <b class="fanty-summary-mode">🍾 ${escapeHtml(modeLabel)}</b>
       <span>${escapeHtml(locationLabel(state.settings.location))} · ${state.settings.categories
@@ -864,9 +772,9 @@ async function renderLobby(wrap, state, token, code, switchPlayer, lobbyUi) {
   if (state.room.deviceMode === "remote") {
     const invite = document.createElement("p");
     invite.className = "wz-note";
-    invite.textContent = "Позовите друзей в эту комнату";
+    invite.textContent = "Позовите друзей в эту игру";
     wrap.appendChild(invite);
-    wrap.appendChild(createShareBlock({ url: shareUrl, text: `Играем в «Фанты», код комнаты ${code}.` }));
+    wrap.appendChild(createShareBlock({ url: shareUrl, text: `Играем в «Слабо?!», код игры ${code}.` }));
   }
 
   if (state.room.deviceMode === "remote") {
@@ -874,7 +782,7 @@ async function renderLobby(wrap, state, token, code, switchPlayer, lobbyUi) {
     switchBtn.className = "link-btn";
     switchBtn.textContent = "Это не я — выйти и зайти другим игроком";
     switchBtn.addEventListener("click", () => {
-      if (confirm("Выйти из комнаты как " + state.me.name + " и зайти новым игроком?")) {
+      if (confirm("Выйти из игры как " + state.me.name + " и зайти новым игроком?")) {
         switchPlayer();
       }
     });

@@ -1,0 +1,321 @@
+// Значки «друг / аккаунт / гость» в лобби, ходе игры и итогах, карточка игрока и «＋ В друзья».
+// Что значит золото, видит только сам игрок: для остальных это просто аватар.
+//   друг   — золотая обводка и звезда
+//   аккаунт — голубая галочка (такого можно добавить в друзья)
+//   гость  — серый, без значка
+// Сервер кладёт каждому игроку relation: me | friend | account | guest (+ requested для account).
+
+import { api, friendsGameApi, onlineApi } from "./api.js";
+import { avatarHtml } from "./avatarPicker.js";
+import { openBottomSheet } from "./swipeSheet.js";
+import { escapeHtml } from "./utils.js";
+
+// Старые списки (итоги «Панчера», вышедшие игроки) приходят без relation: берём его из общего списка игроков.
+export function withRelations(state, list) {
+  const known = new Map((state.players || []).map((p) => [p.id, p]));
+  return (list || []).map((p) => {
+    const k = known.get(p.id);
+    return k && k.relation && !p.relation ? { ...p, relation: k.relation, requested: k.requested } : p;
+  });
+}
+
+export function avatarWithBadge(p) {
+  const rel = p.relation;
+  if (rel === "friend") return `<span class="fr-av fr-friend">${avatarHtml(p)}<i class="fr-mark fr-star" title="друг">★</i></span>`;
+  if (rel === "account") return `<span class="fr-av">${avatarHtml(p)}<i class="fr-mark fr-check" title="есть аккаунт">✓</i></span>`;
+  if (rel === "guest") return `<span class="fr-av fr-guest">${avatarHtml(p)}</span>`;
+  return avatarHtml(p);
+}
+
+function stateWord(p) {
+  if (p.relation === "friend") return "друг";
+  if (p.relation === "account") return p.requested ? "запрос отправлен" : "";
+  return "";
+}
+
+// Кнопка или подпись в итогах: «＋ В друзья» → «запрос отправлен» → «друг»; гость — «гость».
+export function friendActionEl(p, ctx) {
+  const box = document.createElement("span");
+  box.className = "fr-action";
+  const paint = () => {
+    box.innerHTML = "";
+    if (p.relation === "friend") {
+      box.innerHTML = `<small class="fr-tag fr-tag-friend">друг</small>`;
+    } else if (p.relation === "guest") {
+      box.innerHTML = `<small class="fr-tag">гость</small>`;
+    } else if (p.relation === "account" && p.requested) {
+      box.innerHTML = `<small class="fr-tag">запрос отправлен</small>`;
+    } else if (p.relation === "account" && ctx.canAdd) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "fr-add";
+      b.textContent = "＋ В друзья";
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        b.disabled = true;
+        try {
+          const res = await friendsGameApi.befriend(ctx.code, ctx.token, p.id);
+          p.relation = res.status === "friend" ? "friend" : "account";
+          p.requested = res.status !== "friend";
+          paint();
+        } catch (err) {
+          alert(err.message);
+          b.disabled = false;
+        }
+      });
+      box.appendChild(b);
+    }
+  };
+  paint();
+  return box;
+}
+
+// Строка таблицы очков: тап открывает карточку; в итогах рядом с очками ещё и кнопка «＋ В друзья».
+export function decorateScoreRow(row, p, ctx, { inline = false } = {}) {
+  if (!p.relation || p.relation === "me") return;
+  row.classList.add("fr-tappable");
+  row.addEventListener("click", (e) => {
+    if (e.target.closest(".fr-add")) return;
+    openPlayerCard(p, ctx);
+  });
+  if (inline) {
+    const pts = row.querySelector(".score-points, .hat-board-points");
+    row.insertBefore(friendActionEl(p, ctx), pts || null);
+  }
+}
+
+const REPORT_REASONS = [
+  { value: "abuse", label: "Оскорбления или грубость" },
+  { value: "content", label: "Неприемлемые фразы или картинки" },
+  { value: "spam", label: "Спам или мешает играть" },
+  { value: "other", label: "Другое" },
+];
+
+function sheetText(content, text) {
+  const p = document.createElement("p");
+  p.className = "gm-sheet-text";
+  p.textContent = text;
+  content.appendChild(p);
+  return p;
+}
+
+function sheetButton(label, className, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `gm-btn ${className}`.trim();
+  b.textContent = label;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+// Блок: тихий, человек о нём не узнаёт. Возвращает true, если заблокировали.
+async function blockPlayer(p, ctx) {
+  try {
+    await onlineApi.blockPlayer(ctx.code, ctx.token, p.id);
+    return true;
+  } catch (e) {
+    alert(e.message);
+    return false;
+  }
+}
+
+// Жалоба: короткая причина и комментарий по желанию; после отправки предлагаем заблокировать.
+function openReportSheet(p, ctx) {
+  openBottomSheet({
+    title: `Жалоба на ${p.name}`,
+    build: (content, close) => {
+      let reason = null;
+      const list = document.createElement("div");
+      list.className = "on-reasons";
+      const send = sheetButton("Отправить жалобу", "primary", async () => {
+        send.disabled = true;
+        try {
+          await onlineApi.reportPlayer(ctx.code, ctx.token, p.id, reason, comment.value.trim());
+          content.innerHTML = "";
+          sheetText(content, "Спасибо, жалоба отправлена. Мы проверим игру и примем меры.");
+          if (p.relation === "friend" || p.relation === "account") {
+            sheetText(content, `Хотите не встречаться с ${p.name}?`);
+            content.appendChild(
+              sheetButton(`🚫 Заблокировать ${p.name}`, "danger", async () => {
+                if (await blockPlayer(p, ctx)) close();
+              })
+            );
+          }
+          content.appendChild(sheetButton("Не сейчас", "link", close));
+        } catch (e) {
+          alert(e.message);
+          send.disabled = false;
+        }
+      });
+      send.disabled = true;
+      REPORT_REASONS.forEach((r) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "on-reason";
+        b.textContent = r.label;
+        b.addEventListener("click", () => {
+          reason = r.value;
+          list.querySelectorAll(".on-reason").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+          send.disabled = false;
+        });
+        list.appendChild(b);
+      });
+      content.appendChild(list);
+      const comment = document.createElement("textarea");
+      comment.className = "text-input on-comment";
+      comment.placeholder = "Комментарий, по желанию";
+      comment.maxLength = 300;
+      content.appendChild(comment);
+      content.appendChild(send);
+      sheetText(content, `${p.name} о жалобе не узнает.`);
+    },
+  });
+}
+
+// Карточка игрока: тап по аватару в лобби, в игре и в итогах.
+// Друг/не друг, «＋ В друзья», пожаловаться, заблокировать, а ведущему в лобби ещё «Убрать из игры».
+export function openPlayerCard(p, ctx) {
+  if (!p || p.relation === "me" || !p.relation) return;
+  openBottomSheet({
+    title: p.name,
+    build: (content, close) => {
+      const head = document.createElement("div");
+      head.className = "fr-card";
+      const line =
+        p.relation === "friend"
+          ? "Друг · есть аккаунт"
+          : p.relation === "account"
+          ? "Не в друзьях · есть аккаунт"
+          : "Без аккаунта, добавить нельзя";
+      const games = typeof p.games === "number" ? ` · игр: ${p.games}` : "";
+      head.innerHTML = `<div class="fr-card-av">${avatarWithBadge(p)}</div><b>${escapeHtml(p.name)}</b><small>${line}${games}</small>`;
+      content.appendChild(head);
+      if (p.relation === "account" && !ctx.canAdd) {
+        sheetText(content, "Чтобы добавлять в друзья, войдите в свой аккаунт.");
+      }
+      const act = friendActionEl(p, ctx);
+      act.classList.add("fr-action-wide");
+      content.appendChild(act);
+
+      const actions = document.createElement("div");
+      actions.className = "on-actions";
+      actions.appendChild(
+        sheetButton("⚑ Пожаловаться", "", () => {
+          close();
+          openReportSheet(p, ctx);
+        })
+      );
+      if ((p.relation === "friend" || p.relation === "account") && ctx.canAdd) {
+        const block = sheetButton("🚫 Заблокировать", "danger", async () => {
+          block.disabled = true;
+          if (await blockPlayer(p, ctx)) {
+            content.innerHTML = "";
+            sheetText(content, `${p.name} заблокирован(а). Вы не встретитесь в открытых играх, а человек об этом не узнает. Разблокировать можно в Настройках → Приватность.`);
+            content.appendChild(sheetButton("Понятно", "primary", close));
+          } else block.disabled = false;
+        });
+        actions.appendChild(block);
+      }
+      if (ctx.canKick) {
+        const kick = sheetButton("Убрать из игры (ведущий)", "danger", async () => {
+          kick.disabled = true;
+          try {
+            await api.kickPlayer(ctx.code, ctx.token, p.id);
+            close();
+          } catch (e) {
+            alert(e.message);
+            kick.disabled = false;
+          }
+        });
+        actions.appendChild(kick);
+      }
+      content.appendChild(actions);
+      content.appendChild(sheetButton("Закрыть", "link", close));
+    },
+  });
+}
+
+// Контекст для кнопок: код и токен игры, и можно ли вообще добавлять (только вошедшему в аккаунт).
+export function friendCtx(state, code, token) {
+  const me = (state.players || []).find((x) => x.id === (state.me && state.me.id));
+  return {
+    code,
+    token,
+    canAdd: !!(me && me.hasAccount),
+    // «Убрать из игры» в шторке только ведущему и только пока игра в лобби
+    canKick: !!(state.me && state.me.isHost && state.room && state.room.status === "lobby"),
+  };
+}
+
+// Шторка «Позвать друзей в сети» в лобби удалённой игры.
+export function openInviteSheet({ code, token, gameTitle }) {
+  openBottomSheet({
+    title: `Позвать в «${gameTitle}»`,
+    build: async (content, close) => {
+      content.innerHTML = `<p class="gm-sheet-text">Загружаем друзей…</p>`;
+      let friends;
+      try {
+        friends = (await friendsGameApi.invitable(code, token)).friends;
+      } catch (e) {
+        content.innerHTML = "";
+        const p = document.createElement("p");
+        p.className = "gm-sheet-text";
+        p.textContent = e.message;
+        content.appendChild(p);
+        return;
+      }
+      content.innerHTML = "";
+      if (!friends.length) {
+        const p = document.createElement("p");
+        p.className = "gm-sheet-text";
+        p.textContent = "Пока некого звать: друзья появятся после первого принятого запроса. Позвать можно по ссылке или в мессенджере.";
+        content.appendChild(p);
+        return;
+      }
+      const chosen = new Set();
+      const list = document.createElement("div");
+      list.className = "fr-invite-list";
+      const send = document.createElement("button");
+      send.type = "button";
+      send.className = "gm-btn primary";
+      const refresh = () => {
+        send.textContent = chosen.size ? `Позвать (${chosen.size})` : "Позвать";
+        send.disabled = !chosen.size;
+      };
+      friends.forEach((f) => {
+        const row = document.createElement("label");
+        row.className = "fr-invite-row" + (f.online ? "" : " off");
+        const status = f.invited ? "приглашён" : f.online ? "в сети" : "не в сети";
+        row.innerHTML = `<span class="fr-av fr-friend">${avatarHtml(f)}<i class="fr-mark fr-star">★</i></span>
+          <span class="fr-invite-who"><b>${escapeHtml(f.name)}</b><small>${status}</small></span>`;
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.disabled = !f.online;
+        box.addEventListener("change", () => {
+          if (box.checked) chosen.add(f.userId);
+          else chosen.delete(f.userId);
+          refresh();
+        });
+        row.appendChild(box);
+        list.appendChild(row);
+      });
+      content.appendChild(list);
+      const hint = document.createElement("p");
+      hint.className = "gm-sheet-text";
+      hint.textContent = "Звать можно только тех, кто сейчас в сети. Остальных можно позвать ссылкой.";
+      content.appendChild(hint);
+      send.addEventListener("click", async () => {
+        send.disabled = true;
+        try {
+          await friendsGameApi.invite(code, token, [...chosen]);
+          close();
+        } catch (e) {
+          alert(e.message);
+          refresh();
+        }
+      });
+      refresh();
+      content.appendChild(send);
+    },
+  });
+}

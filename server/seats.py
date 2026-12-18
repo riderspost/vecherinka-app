@@ -15,11 +15,19 @@ import uuid
 from flask import Blueprint, jsonify, request
 
 from . import game
+from .history import record_room
 from . import reverse_game as rg
 from . import hat_game as hg
 from . import mirage_game as mg
 from .db import get_db
-from .rooms_common import get_player_or_404, get_room_or_404, players_with_presence
+from .rooms_common import (
+    get_player_or_404,
+    get_room_or_404,
+    gone_response,
+    mark_left,
+    players_with_presence,
+    set_end_reason,
+)
 
 seats_bp = Blueprint("seats", __name__, url_prefix="/api/rooms")
 
@@ -70,7 +78,7 @@ def list_seats(code):
     db = get_db()
     room = _room(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     return jsonify(
         {
             "status": room["status"],
@@ -97,15 +105,15 @@ def create_claim(code):
     db = get_db()
     room = _room(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     if room["status"] == "lobby":
-        return error("Игра ещё не началась — просто присоединитесь к комнате")
+        return error("Игра ещё не началась — просто присоединитесь к игре")
     if room["status"] in ("finished", "final_results"):
         return error("Игра уже завершена")
     data = request.get_json(silent=True) or {}
     seat = next((p for p in _seats(db, room["id"]) if p["id"] == data.get("playerId")), None)
     if not seat:
-        return error("Этого игрока в комнате нет", 404)
+        return error("Этого игрока в игре нет", 404)
     if seat["is_host"]:
         return error("Место хоста вернуть нельзя: подтверждает хост")
     if players_with_presence([seat])[0]["online"]:
@@ -135,7 +143,7 @@ def get_claim(code, claim_id):
     db = get_db()
     room = _room(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     claim = db.execute(
         "SELECT * FROM seat_claims WHERE id = ? AND room_id = ? AND secret = ?",
         (claim_id, room["id"], request.args.get("secret") or ""),
@@ -157,7 +165,7 @@ def resolve_claim(code, claim_id):
     db = get_db()
     room = _room(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     host = get_player_or_404(db, room["id"], data.get("token"))
     if not host or not host["is_host"]:
@@ -174,7 +182,7 @@ def resolve_claim(code, claim_id):
         if not seat:
             db.execute("UPDATE seat_claims SET status = 'denied' WHERE id = ?", (claim["id"],))
             db.commit()
-            return error("Этого игрока уже нет в комнате", 404)
+            return error("Этого игрока уже нет в игре", 404)
         new_token = uuid.uuid4().hex
         # the old token stops working: whoever held it is out, the seat has one owner
         db.execute(
@@ -192,7 +200,7 @@ def kick_player(code):
     db = get_db()
     room = _room(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     host = get_player_or_404(db, room["id"], data.get("token"))
     if not host or not host["is_host"]:
@@ -201,7 +209,7 @@ def kick_player(code):
         return error("Игра уже завершена")
     target = next((p for p in _seats(db, room["id"]) if p["id"] == data.get("playerId")), None)
     if not target:
-        return error("Этого игрока в комнате нет", 404)
+        return error("Этого игрока в игре нет", 404)
     if target["is_host"]:
         return error("Хоста исключить нельзя")
 
@@ -217,28 +225,75 @@ def kick_player(code):
     if room["status"] != "lobby" and len(_seats(db, room["id"])) - 1 < need:
         return error(f"Нельзя исключить: для игры нужно минимум {players_word(need)}")
 
-    db.execute("UPDATE players SET left_at = datetime('now') WHERE id = ?", (target["id"],))
-    db.execute("UPDATE seat_claims SET status = 'denied' WHERE player_id = ? AND status = 'pending'", (target["id"],))
-    db.commit()
+    remove_from_game(db, room, target, "kicked")
+    return jsonify({"ok": True})
 
-    # the game must stop waiting for them
-    room = get_room_or_404(db, code)
-    if room["game_type"] == "hat":
-        # Teams are drawn once every player has written words; removing somebody
-        # is only possible before that (see the check above), and the game may
-        # now be ready to begin without them.
-        hg.remove_player_words(db, room, target["id"])
-    elif room["game_type"] == "sentence":
+
+def finish_room(db, room, reason):
+    """Ends the game for everybody and shows the results of what was played."""
+    if room["status"] in ("finished", "final_results"):
+        return
+    if room["game_type"] == "sentence":
+        db.execute("UPDATE rooms SET status = 'final_results', end_reason = ? WHERE id = ?", (reason, room["id"]))
+        db.commit()
+        record_room(db, room)
+    elif room["game_type"] == "hat":
+        hg.finish_game(db, room, reason)
+    elif room["game_type"] == "mirage":
+        mg.finish_game(db, room, reason)
+    else:
+        db.execute("UPDATE rooms SET status = 'finished', end_reason = ? WHERE id = ?", (reason, room["id"]))
+        db.commit()
+        record_room(db, room)
+
+
+def remove_from_game(db, room, target, reason):
+    """The player is gone for good — the host removed them ('kicked') or they left
+    themselves ('left'). The game stops waiting for them; when too few players are
+    left to carry on, it ends with the results."""
+    in_game = room["status"] != "lobby"
+    mark_left(db, target["id"], reason, in_game)
+    if not in_game:
+        return
+    room = db.execute("SELECT * FROM rooms WHERE id = ?", (room["id"],)).fetchone()
+
+    kind = room["game_type"]
+    if len(_seats(db, room["id"])) < min_players(kind):
+        # too few players to carry on: nothing to wait for any more, everybody sees the results
+        finish_room(db, room, "min_players")
+        return
+    if kind == "hat":
+        st = hg.get_state(db, room["id"])
+        if st and st["phase"] == hg.PHASE_WRITING:
+            # teams are not drawn yet: their words go with them, and the game may be ready to begin
+            hg.remove_player_words(db, room, target["id"])
+        else:
+            hg.player_left(db, room, target["id"])
+    elif kind == "mirage":
+        mg.player_left(db, room, target["id"])
+    elif kind == "sentence":
         game.tick(db, room)
     elif room["status"] == "playing":
-        rnd = rg.get_current_round(db, room["id"])
-        if rnd:
-            # A round can't go on without the person whose recording is still to come.
-            blocked = (
-                rnd["phase"] == rg.PHASE_RECORDING_ORIGINAL and target["id"] in (rnd["speaker_id"], rnd["imitator_id"])
-            ) or (rnd["phase"] == rg.PHASE_RECORDING_IMITATION and target["id"] == rnd["imitator_id"])
-            if blocked:
-                rg.start_next_round(db, room)
-            else:
-                rg.reveal_if_everyone_answered(db, rnd)
+        rg.player_left(db, room, target["id"])
+
+
+@seats_bp.route("/<code>/leave", methods=["POST"])
+def leave_game(code):
+    """A player leaves the game for good. The host can't: the host can only end the game."""
+    db = get_db()
+    room = _room(db, code)
+    if not room:
+        return error("Игра не найдена", 404)
+    data = request.get_json(silent=True) or {}
+    token = data.get("token")
+    player = get_player_or_404(db, room["id"], token)
+    if not player:
+        if gone_response(db, room["id"], token):
+            return jsonify({"ok": True})  # already out
+        return error("Игрок не найден", 404)
+    if player["is_host"]:
+        return error("Хост может только завершить игру для всех", 403)
+    if room["status"] in ("finished", "final_results"):
+        return jsonify({"ok": True})  # the results are on screen: nothing to leave
+    remove_from_game(db, room, player, "left")
     return jsonify({"ok": True})

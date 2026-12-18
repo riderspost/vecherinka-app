@@ -1,3 +1,5 @@
+import { setupReports } from "./reports.js";
+
 const API = "/admin/api";
 
 const LOCATIONS = [
@@ -140,10 +142,11 @@ async function renderDashboard() {
     </div>
 
     <div class="tabs" id="main-tabs">
-      <button class="tab-btn active" data-target="prompts">Продолжи предложение</button>
-      <button class="tab-btn" data-target="fanty">Фанты</button>
-      <button class="tab-btn" data-target="reverse">Наоборот</button>
+      <button class="tab-btn active" data-target="prompts">Панчер</button>
+      <button class="tab-btn" data-target="fanty">Слабо?!</button>
+      <button class="tab-btn" data-target="reverse">Реверс</button>
       <button class="tab-btn" data-target="mirage">Миражи</button>
+      <button class="tab-btn" data-target="reports" id="reports-tab-btn">Жалобы</button>
       <button class="tab-btn" data-target="users">Пользователи</button>
       <button class="tab-btn" data-target="rooms">Комнаты</button>
     </div>
@@ -328,7 +331,7 @@ async function renderDashboard() {
     <div id="section-reverse" style="display:none">
       <div class="card">
         <div class="row-actions" style="justify-content:space-between;align-items:center">
-          <h2 style="margin:0">Блоки фраз для «Наоборот»</h2>
+          <h2 style="margin:0">Блоки фраз игры «Реверс»</h2>
           <button class="btn" id="reverse-add-btn">+ Добавить блок</button>
         </div>
         <p class="hint" style="margin-bottom:0">
@@ -391,11 +394,30 @@ async function renderDashboard() {
       </div>
     </div>
 
+    <div id="section-reports" style="display:none">
+      <div class="card">
+        <h2 style="margin-top:0">Жалобы игроков</h2>
+        <div id="reports-body"></div>
+      </div>
+      <div class="card" id="report-detail" style="display:none"></div>
+    </div>
+
     <div id="section-users" style="display:none">
       <div class="card">
         <h2 style="margin-top:0">Зарегистрированные пользователи</h2>
         <div id="users-table"></div>
       </div>
+      <div class="card" id="coin-settings-card">
+        <h2 style="margin-top:0">Монеты: награды и лимит</h2>
+        <div class="row-actions">
+          <label>Фант <input type="number" min="0" max="1000" id="coin-reward-dare" style="width:70px" /></label>
+          <label>Вопрос <input type="number" min="0" max="1000" id="coin-reward-truth" style="width:70px" /></label>
+          <label>Идей в сутки (каждого типа) <input type="number" min="0" max="1000" id="coin-daily-limit" style="width:70px" /></label>
+          <button class="btn" id="coin-settings-save">Сохранить</button>
+        </div>
+        <p class="hint">Награда начисляется автору при одобрении. Одобренное не отзывается. Сутки считаются по Москве.</p>
+      </div>
+      <div class="card" id="user-coins-card" style="display:none"></div>
     </div>
 
     <div id="section-rooms" style="display:none">
@@ -420,6 +442,7 @@ async function renderDashboard() {
     fanty: document.getElementById("section-fanty"),
     reverse: document.getElementById("section-reverse"),
     mirage: document.getElementById("section-mirage"),
+    reports: document.getElementById("section-reports"),
     users: document.getElementById("section-users"),
     rooms: document.getElementById("section-rooms"),
   });
@@ -986,6 +1009,9 @@ async function renderDashboard() {
   await refreshReverseBlocks();
   await refreshUsers();
   await refreshRooms();
+  window.refreshReports = setupReports({ api, escapeHtml });
+  window.refreshReports().catch(() => {});
+  document.getElementById("reports-tab-btn").addEventListener("click", () => window.refreshReports().catch(() => {}));
   setupMirageCards();
 }
 
@@ -1000,6 +1026,7 @@ function pendingTagsHtml(item) {
   const parts = [];
   if (item.createdBy) parts.push(`<span class="tag-pill tag-author">👤 ${escapeHtml(item.createdBy)}</span>`);
   if (item.likes) parts.push(`<span class="tag-pill tag-likes">🔥 ${item.likes}</span>`);
+  if (item.reward && item.status === "pending") parts.push(`<span class="tag-pill tag-likes">🪙 +${item.reward} при одобрении</span>`);
   if (item.kind === "team") parts.push('<span class="tag-pill tag-kind">командный</span>');
   if (item.kind === "team" && item.mixedPair) parts.push('<span class="tag-pill tag-mixed">М+Ж</span>');
   if (item.musicUrl) parts.push('<span class="tag-pill tag-music">🎵 музыка</span>');
@@ -1520,7 +1547,31 @@ function setupMirageCards() {
 
 // ---- Users ----
 
+async function loadCoinSettings() {
+  const st = await api("/coin-settings");
+  document.getElementById("coin-reward-dare").value = st.rewardDare;
+  document.getElementById("coin-reward-truth").value = st.rewardTruth;
+  document.getElementById("coin-daily-limit").value = st.dailyLimit;
+  const save = document.getElementById("coin-settings-save");
+  save.onclick = async () => {
+    try {
+      await api("/coin-settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          rewardDare: Number(document.getElementById("coin-reward-dare").value),
+          rewardTruth: Number(document.getElementById("coin-reward-truth").value),
+          dailyLimit: Number(document.getElementById("coin-daily-limit").value),
+        }),
+      });
+      alert("Сохранено");
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+}
+
 async function refreshUsers() {
+  loadCoinSettings().catch(() => {});
   const users = await api("/users");
   const host = document.getElementById("users-table");
   if (users.length === 0) {
@@ -1536,6 +1587,7 @@ async function refreshUsers() {
       }</td>
         <td>${escapeHtml(u.name || "—")}</td>
         <td>${u.gamesCreated}</td>
+        <td>${u.coins ? `🪙 ${u.coins}` : "0"} <button type="button" class="btn secondary" data-coins="${escapeHtml(u.id)}">Журнал</button></td>
         <td>${escapeHtml(u.createdAt)}</td>
         <td>
           <label><input type="checkbox" data-tester="${escapeHtml(u.id)}" ${u.isTester ? "checked" : ""} ${
@@ -1544,6 +1596,9 @@ async function refreshUsers() {
           <label style="margin-left:10px"><input type="checkbox" data-paid="${escapeHtml(u.id)}" ${u.isPaid ? "checked" : ""} ${
         u.isSystem ? "disabled" : ""
       } /> ${u.isSystem ? "оплачен всегда" : "оплачен"}</label>
+          ${u.isSystem ? "" : u.banned
+            ? `<button type="button" class="btn" data-unban="${escapeHtml(u.id)}" style="margin-left:8px">Снять бан</button>`
+            : `<button type="button" class="btn danger" data-ban="${escapeHtml(u.id)}" style="margin-left:8px">Забанить навсегда</button>`}
           ${
             u.isSystem
               ? `<button type="button" class="btn secondary" data-password="${escapeHtml(u.id)}" style="margin-left:8px">Сменить пароль</button>`
@@ -1557,12 +1612,32 @@ async function refreshUsers() {
   host.innerHTML = `
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Email</th><th>Имя</th><th>Игр создано</th><th>Регистрация</th><th>Тестовые возможности и оплата</th></tr></thead>
+        <thead><tr><th>Email</th><th>Имя</th><th>Игр создано</th><th>Монеты</th><th>Регистрация</th><th>Тестовые возможности и оплата</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
     <p class="hint">Тестировщик видит в играх тестовые функции: добавить тестового игрока в комнату и выбрать, какой фант выпадет. Встроенный аккаунт <b>admin</b> всегда тестировщик. «Оплачен» открывает платные игры: пока это тип фантов «Флирт+». Аноним и неоплаченный аккаунт их создавать не могут (играть в чужой комнате с такими фантами можно). У <b>admin</b> оплата всегда включена.</p>
   `;
+  host.querySelectorAll("button[data-coins]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const card = document.getElementById("user-coins-card");
+      try {
+        const data = await api(`/users/${btn.dataset.coins}/coins`);
+        const rows = data.items
+          .map(
+            (i) =>
+              `<tr><td>${escapeHtml(i.createdAt)}</td><td>${i.delta > 0 ? "+" : ""}${i.delta}</td><td>${escapeHtml(i.reason)}</td><td>${escapeHtml(i.text || i.sourceType + " #" + i.sourceId)}</td></tr>`
+          )
+          .join("");
+        card.style.display = "";
+        card.innerHTML = `<h2 style="margin-top:0">Монеты: ${escapeHtml(data.email)}, баланс ${data.balance}</h2>
+          ${data.items.length ? `<div class="table-scroll"><table><thead><tr><th>Когда</th><th>Монет</th><th>Причина</th><th>За что</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">Начислений пока нет.</p>'}`;
+        card.scrollIntoView({ behavior: "smooth" });
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+  });
   host.querySelectorAll("input[data-tester]").forEach((box) => {
     box.addEventListener("change", async () => {
       try {
@@ -1583,6 +1658,18 @@ async function refreshUsers() {
       }
     });
   });
+  host.querySelectorAll("button[data-ban], button[data-unban]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const ban = Boolean(btn.dataset.ban);
+      if (ban && !confirm("Забанить навсегда? Доступ к онлайн-играм закроется, снять бан сможете только вы.")) return;
+      try {
+        await api(`/users/${btn.dataset.ban || btn.dataset.unban}/${ban ? "ban" : "unban"}`, { method: "POST", body: JSON.stringify({}) });
+        await refreshUsers();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+  });
   host.querySelectorAll("button[data-password]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const password = prompt("Новый пароль для admin (не короче 8 символов):");
@@ -1597,7 +1684,7 @@ async function refreshUsers() {
   });
 }
 
-const ROOM_GAME_TYPE_LABEL = { fanty: "Фанты", sentence: "Продолжи предложение", reverse: "Наоборот", hat: "Шляпа" };
+const ROOM_GAME_TYPE_LABEL = { fanty: "Слабо?!", sentence: "Панчер", reverse: "Реверс", hat: "Шляпа" };
 
 async function refreshRooms() {
   const rooms = await api("/rooms");

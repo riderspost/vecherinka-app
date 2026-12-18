@@ -5,7 +5,7 @@
 import { openBottomSheet } from "./swipeSheet.js";
 import { shareLinks } from "./wizard.js";
 
-const APP_TEXT = "Играем в PLYNGER: «Продолжи предложение», «Фанты» и «Наоборот». Заходи:";
+const APP_TEXT = "Играем в PLYNGER: «Панчер», «Слабо?!» и «Реверс». Заходи:";
 
 // Plain glyphs in the services' colours (no smileys, no external pictures).
 const TELEGRAM_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#2aabee" d="M18.6 5.6 4.9 10.9c-.9.4-.9.9-.2 1.1l3.5 1.1 1.4 4.3c.2.5.3.7.7.7.4 0 .6-.2.9-.4l1.9-1.8 3.7 2.7c.7.4 1.2.2 1.4-.6l2.4-11.3c.3-1.1-.4-1.6-1.3-1.2zM9.4 13.2l7.3-4.6c.3-.2.6 0 .4.2l-6 5.4-.2 2.4z"/></svg>`;

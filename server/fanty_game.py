@@ -321,8 +321,8 @@ def remove_player(db, room, player_id):
                 return False, "Нужны игроки обоих полов для этого режима"
 
         db.execute(
-            "UPDATE players SET left_at = ? WHERE id = ?",
-            (datetime.utcnow().isoformat() + "Z", player_id),
+            "UPDATE players SET left_at = ?, left_reason = 'kicked', left_in_game = ? WHERE id = ?",
+            (datetime.utcnow().isoformat() + "Z", int(room["status"] != "lobby"), player_id),
         )
 
         state = get_state(db, room["id"])

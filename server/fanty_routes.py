@@ -10,6 +10,8 @@ from werkzeug.utils import secure_filename
 
 from . import fanty_game as fg
 from . import similarity
+from . import coins
+from .history import record_room
 from .auth import current_user_is_tester, current_user_is_paid
 from .db import get_db
 from .rooms_common import (
@@ -20,6 +22,7 @@ from .rooms_common import (
     clean_str,
     get_room_or_404,
     get_player_or_404,
+    gone_response,
     player_public,
     create_room_and_host,
     add_player,
@@ -102,7 +105,7 @@ def add_local_player(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     host = get_player_or_404(db, room["id"], data.get("token"))
     if not host or not host["is_host"]:
@@ -134,7 +137,7 @@ def remove_player(code, player_id):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     token = request.args.get("token") or (request.get_json(silent=True) or {}).get("token")
     host = get_player_or_404(db, room["id"], token)
     if not host or not host["is_host"]:
@@ -157,7 +160,7 @@ def start_room(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player or not player["is_host"]:
@@ -180,7 +183,7 @@ def spin(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -201,7 +204,7 @@ def choose(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -223,7 +226,7 @@ def start_performance(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -242,7 +245,7 @@ def spin_partner(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player:
@@ -261,7 +264,7 @@ def resolve(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player or not player["is_host"]:
@@ -285,7 +288,7 @@ def upload_photo(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     file = request.files.get("file")
     if not file or not file.filename:
         return error("Файл не передан")
@@ -328,7 +331,7 @@ def upload_recording(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     player = get_player_or_404(db, room["id"], request.form.get("token"))
     if not player:
         return error("Игрок не найден", 404)
@@ -379,7 +382,7 @@ def all_dares(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     player = get_player_or_404(db, room["id"], request.args.get("token"))
     if not player or not player["is_host"] or not current_user_is_tester(db):
         return error("Только тестовый пользователь", 403)
@@ -408,7 +411,7 @@ def force_dare(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player or not player["is_host"] or not current_user_is_tester(db):
@@ -438,13 +441,14 @@ def end_room(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     data = request.get_json(silent=True) or {}
     player = get_player_or_404(db, room["id"], data.get("token"))
     if not player or not player["is_host"]:
         return error("Только хост может завершить игру")
-    db.execute("UPDATE rooms SET status = 'finished' WHERE id = ?", (room["id"],))
+    db.execute("UPDATE rooms SET status = 'finished', end_reason = 'host' WHERE id = ?", (room["id"],))
     db.commit()
+    record_room(db, room)
     return jsonify({"ok": True})
 
 
@@ -558,6 +562,7 @@ def _build_state(db, room, player):
         },
         "players": [player_public(p) for p in players],
         "me": player_public(player),
+        "endReason": room["end_reason"],
         "canStart": room["status"] == "lobby" and has_min_players and not needs_both_genders,
         "minPlayers": fg.min_players_for(settings["game_mode"]),
         "needsBothGenders": needs_both_genders,
@@ -646,17 +651,11 @@ def state(code):
     db = get_db()
     room = _room_or_404(db, code)
     if not room:
-        return error("Комната не найдена", 404)
+        return error("Игра не найдена", 404)
     token = request.args.get("token")
     player = get_player_or_404(db, room["id"], token)
     if not player:
-        left = db.execute(
-            "SELECT 1 FROM players WHERE room_id = ? AND token = ? AND left_at IS NOT NULL",
-            (room["id"], token),
-        ).fetchone()
-        if left:
-            return error("Вас удалили из игры", 403)
-        return error("Игрок не найден", 404)
+        return gone_response(db, room["id"], token) or error("Игрок не найден", 404)
     return jsonify(_build_state(db, room, player))
 
 
@@ -790,6 +789,10 @@ def submit_content():
 
     user_id = session.get("user_id")
     db = get_db()
+    if content_type in ("dare", "truth") and coins.daily_limit_reached(db, user_id, content_type):
+        limit = coins.get_setting(db, "ideas_daily_limit")
+        what = "фантов" if content_type == "dare" else "вопросов"
+        return error(f"На сегодня лимит: не больше {limit} {what} в сутки. Приходите завтра!", 429, limitReached=True)
     # The look for similar ideas and the saving are one step: two nearly
     # identical ideas sent at the same moment cannot both get through.
     with _submit_lock:
@@ -898,6 +901,11 @@ def my_submissions():
         (user_id,),
     ).fetchall()
 
+    earned = {
+        (c["source_type"], c["source_id"]): c["delta"]
+        for c in db.execute("SELECT source_type, source_id, delta FROM coin_ledger WHERE user_id = ?", (user_id,)).fetchall()
+    }
+
     def item(kind, r):
         status = {"active": "approved", "pending": "pending", "rejected": "rejected"}.get(r["status"], "pending")
         out = {
@@ -918,6 +926,9 @@ def my_submissions():
         if status == "approved":
             out["likes"] = r["likes"]
             out["plays"] = r["plays"]
+            out["coins"] = earned.get((kind, str(r["id"])), 0)
+        else:
+            out["reward"] = coins.reward_for(db, kind)
         return out
 
     items = [item("dare", r) for r in dares] + [item("truth", r) for r in truths]

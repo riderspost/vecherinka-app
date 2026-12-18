@@ -122,6 +122,7 @@ def test_a_phrase_that_was_played_cannot_be_dropped_from_its_block(client, raw_d
     play_to_guessing(client, code, tokens)
     for _ in range(2):  # finish the game so the block is no longer "in an unfinished game"
         client.post(f"/api/reverse/rooms/{code}/skip", json={"token": host_token})
+    client.post(f"/api/reverse/rooms/{code}/end", json={"token": host_token})
     assert get_state(client, code, host_token)["room"]["status"] == "finished"
     row = raw_db.execute(
         "SELECT p.block_id, p.text FROM reverse_rounds rr JOIN reverse_phrases p ON p.id = rr.phrase_id LIMIT 1"

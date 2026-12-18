@@ -1,0 +1,44 @@
+/* ---- Онлайн: вкладка, выбор «кто может зайти», шторки, приватность ---- */
+.on-holder { display: flex; flex-direction: column; gap: 12px; }
+.on-create { width: 100%; }
+.on-list { display: flex; flex-direction: column; gap: 10px; }
+.on-game { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; background: var(--hub-surface, rgba(255, 255, 255, 0.07)); }
+.on-game-av .avatar-emoji, .on-game-av .avatar-img { width: 44px; height: 44px; font-size: 26px; }
+.on-game-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.on-game-text b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.on-game-text small { color: var(--text-dim, #b8a9d9); font-size: 12px; }
+.on-game-count { font-weight: 700; font-size: 13px; color: var(--text-dim, #b8a9d9); }
+.on-go { border: 0; border-radius: 999px; padding: 8px 16px; background: #ff5da2; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.on-pill { margin-left: 8px; padding: 2px 9px; border-radius: 999px; background: rgba(54, 168, 255, 0.18); color: #bfe3ff; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.wz-seat-sub { display: block; color: var(--text-dim, #b8a9d9); font-size: 11.5px; }
+
+.on-vis-list { display: flex; flex-direction: column; gap: 8px; }
+.on-vis-opt { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); color: inherit; font: inherit; cursor: pointer; }
+.on-vis-opt small { color: var(--text-dim, #b8a9d9); font-size: 12px; }
+.on-vis-opt[aria-pressed="true"] { border-color: #ff5da2; background: rgba(255, 93, 162, 0.14); }
+.on-vis-opt:disabled { opacity: 0.5; cursor: default; }
+.on-vis-note { color: var(--text-dim, #b8a9d9); font-size: 12px; }
+
+.on-rules { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.on-rules li { display: flex; align-items: center; gap: 12px; font-size: 15px; }
+.on-rules li span { width: 32px; text-align: center; font-size: 22px; }
+
+.on-actions { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.on-reasons { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.on-reason { text-align: left; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); color: inherit; font: inherit; cursor: pointer; }
+.on-reason[aria-pressed="true"] { border-color: #ff5da2; background: rgba(255, 93, 162, 0.14); }
+.on-comment { width: 100%; min-height: 64px; margin-bottom: 10px; resize: vertical; }
+.on-rematch { width: 100%; margin-top: 10px; }
+
+.on-back-row { display: flex; align-items: center; gap: 8px; }
+.on-back { border: 0; background: none; color: inherit; font-size: 28px; line-height: 1; padding: 0 8px 4px 0; cursor: pointer; }
+.on-section { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.on-h { margin: 0; font-size: 15px; }
+.on-seg { display: flex; gap: 8px; }
+.on-seg-btn { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); color: inherit; font: inherit; cursor: pointer; }
+.on-seg-btn[aria-pressed="true"] { border-color: #ff5da2; background: rgba(255, 93, 162, 0.14); font-weight: 700; }
+.on-blocks { display: flex; flex-direction: column; gap: 8px; }
+.on-block { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
+.on-block b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.on-block-av .avatar-emoji, .on-block-av .avatar-img { width: 36px; height: 36px; font-size: 22px; }
+.on-unblock { border: 1px solid #36a8ff; background: rgba(54, 168, 255, 0.14); color: #bfe3ff; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }

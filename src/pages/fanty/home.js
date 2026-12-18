@@ -1,4 +1,5 @@
 import { fantyApi, authApi, isPaid, isSignedIn } from "../../api.js";
+import { confirmLeaveForCreate } from "../../activeGame.js";
 import { openBottomSheet } from "../../swipeSheet.js";
 import { saveSession } from "../../storage.js";
 import { navigate } from "../../router.js";
@@ -16,7 +17,7 @@ import {
 } from "./constants.js";
 
 const TOTAL_STEPS = 5;
-const STEP_TITLES = ["Как играем", "Где играем", "Типы фантов", "Как выбирает бутылка", "Кто вы"];
+const STEP_TITLES = ["Правила", "Где играем", "Типы фантов", "Как выбирает бутылка", "Кто вы"];
 
 // Step zero: which game to play. The rest of the setup follows from this.
 const MODE_CARDS = [
@@ -156,7 +157,7 @@ function openFlirtPlusSheet() {
       content.innerHTML = `
         <div class="lock-sheet-mark" aria-hidden="true">🔒</div>
         <h3>«Флирт+» в платном аккаунте</h3>
-        <p class="lock-sheet-text">Такие игры могут создавать только пользователи с оплаченным аккаунтом. Играть в чужой комнате можно всем.</p>
+        <p class="lock-sheet-text">Такие игры могут создавать только пользователи с оплаченным аккаунтом. Играть в чужой игре можно всем.</p>
         <ul class="lock-sheet-perks">
           <li><span aria-hidden="true">🔥</span>Смелые задания и вопросы</li>
           <li><span aria-hidden="true">👥</span>Для раскрепощённой компании</li>
@@ -210,7 +211,7 @@ export function renderFantyHome(container) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: 0,
-      title: "Фанты",
+      title: "Слабо?!",
       onBack: () => navigate("/"),
     });
     const intro = document.createElement("div");
@@ -521,7 +522,7 @@ export function renderFantyHome(container) {
           {
             value: "remote",
             label: "Каждый со своего телефона",
-            hint: "Каждый игрок заходит в комнату по ссылке или QR-коду со своего телефона.",
+            hint: "Каждый игрок заходит в игру по ссылке или QR-коду со своего телефона.",
           },
           {
             value: "local",
@@ -545,7 +546,7 @@ export function renderFantyHome(container) {
       const minPlayers = MIN_PLAYERS_BY_MODE[formState.gameMode] || 2;
       stepHeading(
         "Игроки",
-        `Вы — первый игрок и хост. Остальных добавите уже в комнате. Чтобы начать, нужно минимум ${minPlayers} игрока(ов).`
+        `Вы — первый игрок и хост. Остальных добавите уже в игре. Чтобы начать, нужно минимум ${minPlayers} игрока(ов).`
       );
 
       let profile = null;
@@ -561,7 +562,7 @@ export function renderFantyHome(container) {
       if (!authenticated) {
         const warning = document.createElement("div");
         warning.className = "guest-warning wz-note";
-        warning.innerHTML = `⚠️ Вы не вошли в аккаунт — если случайно закроете игру, вернуться в эту комнату будет нельзя. <a href="/account">Войти</a>`;
+        warning.innerHTML = `⚠️ Вы не вошли в аккаунт — если случайно закроете игру, вернуться в эту игру будет нельзя. <a href="/account">Войти</a>`;
         warning.querySelector("a").addEventListener("click", (e) => {
           e.preventDefault();
           navigate("/account");
@@ -597,7 +598,7 @@ export function renderFantyHome(container) {
       }
       formHost.appendChild(errorEl);
 
-      const nextBtn = navButtons("Создать комнату", () => {
+      const nextBtn = navButtons("Создать игру", () => {
         formState.name = nameInput.value.trim();
         if (needsGender) formState.gender = genderGroup.getValue();
       });
@@ -620,6 +621,10 @@ export function renderFantyHome(container) {
         errorEl.textContent = "";
         try {
           const avatar = picker.getValue();
+          if (!(await confirmLeaveForCreate("Слабо?!"))) {
+            nextBtn.disabled = false;
+            return;
+          }
           const res = await fantyApi.createRoom({
             name,
             ...avatar,

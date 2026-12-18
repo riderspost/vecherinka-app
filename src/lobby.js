@@ -4,6 +4,8 @@ import { escapeHtml } from "./utils.js";
 import { renderTestLinks } from "./devTools.js";
 import { stepsBarHtml } from "./wizard.js";
 import { createShareBlock } from "./shareBlock.js";
+import { avatarWithBadge, openPlayerCard, openInviteSheet, friendCtx } from "./friendBadges.js";
+import { ensureOnlineRules, onlineRulesAccepted } from "./onlineUi.js";
 
 // The lobby of a game where everyone plays on their own phone: invite (QR,
 // code, share buttons), how many players are in and whether that is enough,
@@ -18,29 +20,40 @@ import { createShareBlock } from "./shareBlock.js";
 // The lobby is redrawn on every poll, so a half-done "remove this player?"
 // has to live outside the redrawn buttons.
 let armedKick = { id: null, until: 0 };
+let rulesShownFor = null; // игра, для которой правила «Онлайн» уже показывали
 
 
 export function renderLobbyView(wrap, state, token, code, opts) {
   const { roomPath, gameTitle, showSteps, startGame, notes } = opts;
+  const stepsTotal = opts.stepsTotal || 3;
   const shareUrl = `${window.location.origin}${roomPath}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=0&data=${encodeURIComponent(shareUrl)}`;
   const isDisplay = state.me.isDisplay;
   const isHost = state.me.isHost;
   const players = state.players.filter((p) => !p.isDisplay);
   const needed = state.minPlayers;
+  const isOpen = state.room.visibility === "open";
+  const isFriendsOnly = state.room.visibility === "friends";
+
+  // Тот, кто зашёл в открытую игру впервые, один раз видит правила.
+  if (isOpen && !isHost && !isDisplay && !onlineRulesAccepted() && rulesShownFor !== code) {
+    rulesShownFor = code;
+    ensureOnlineRules();
+  }
 
   wrap.innerHTML = "";
   const root = document.createElement("div");
   root.className = "wz wz-inline";
   root.innerHTML = `
-    ${showSteps && isHost && !isDisplay ? stepsBarHtml(3, 3) : ""}
+    ${showSteps && isHost && !isDisplay ? stepsBarHtml(stepsTotal, stepsTotal) : ""}
     <div class="wz-nav wz-nav-static">
-      <b class="wz-title">${isDisplay ? "Присоединяйтесь" : isHost ? "Зовите друзей" : "Комната"}</b>
-      ${showSteps && isHost && !isDisplay ? '<span class="wz-count">шаг 3 из 3</span>' : ""}
+      <b class="wz-title">${isDisplay ? "Присоединяйтесь" : isHost ? "Зовите друзей" : "Игра"}</b>
+      ${isOpen ? '<span class="on-pill">🌐 открытая</span>' : isFriendsOnly ? '<span class="on-pill">👥 для друзей</span>' : ""}
+      ${showSteps && isHost && !isDisplay ? `<span class="wz-count">шаг ${stepsTotal} из ${stepsTotal}</span>` : ""}
     </div>
     <div class="wz-invite">
-      <img class="wz-qr" src="${qrUrl}" alt="QR-код для входа в комнату" />
-      <div class="wz-code-label">Код комнаты</div>
+      <img class="wz-qr" src="${qrUrl}" alt="QR-код для входа в игру" />
+      <div class="wz-code-label">Код игры</div>
       <div class="wz-code">${escapeHtml(code)}</div>
       ${isDisplay ? `<p class="wz-note">Отсканируйте QR или откройте ${escapeHtml(shareUrl)}</p>` : ""}
     </div>
@@ -48,8 +61,31 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   wrap.appendChild(root);
 
   if (!isDisplay) {
-    const text = `Играем в «${gameTitle}», код комнаты ${code}.`;
+    // Every game with this lobby is played on each person's own phone.
+    if (isHost) {
+      const hint = document.createElement("div");
+      hint.className = "lobby-own-phone";
+      hint.innerHTML = `<span class="lobby-own-phone-ic" aria-hidden="true">📱</span><div><b>У каждого должен быть свой телефон</b>Пусть заходят по коду или ссылке со своих</div>`;
+      root.appendChild(hint);
+    }
+    if (isOpen && isHost) {
+      const note = document.createElement("p");
+      note.className = "wz-note";
+      note.textContent = "Игра видна всем во вкладке «Онлайн», пока вы в лобби. Если вы выйдете, она закроется для всех.";
+      root.appendChild(note);
+    }
+    const text = `Играем в «${gameTitle}», код игры ${code}.`;
     root.appendChild(createShareBlock({ url: shareUrl, text }));
+    // Друзей в сети можно позвать только в игры на своих телефонах и только вошедшему в аккаунт.
+    const meInList = state.players.find((x) => x.id === state.me.id);
+    if (meInList && meInList.hasAccount && state.room.deviceMode !== "local") {
+      const callBtn = document.createElement("button");
+      callBtn.type = "button";
+      callBtn.className = "fr-call";
+      callBtn.textContent = "👥 Позвать друзей в сети";
+      callBtn.addEventListener("click", () => openInviteSheet({ code, token, gameTitle }));
+      root.appendChild(callBtn);
+    }
   }
 
   // who is here, and how many more are needed
@@ -77,14 +113,27 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     seat.className = "wz-seat" + (p.online ? "" : " offline");
     const isMe = p.id === state.me.id;
     const tag = isMe ? (p.isHost ? "вы · хост" : "вы") : p.isHost ? "хост" : "";
+    // в открытой игре видно, друг ли это и сколько он уже сыграл (новичков видно сразу)
+    const subParts = [];
+    if (p.relation === "friend") subParts.push("друг");
+    if (isOpen && typeof p.games === "number") subParts.push(p.games ? `игр: ${p.games}` : "новичок");
+    const sub = subParts.join(" · ");
     seat.innerHTML = `
-      <span class="wz-seat-avatar">${avatarHtml(p)}</span>
+      <span class="wz-seat-avatar">${avatarWithBadge(p)}</span>
       <span class="wz-seat-who"><span class="wz-seat-name">${escapeHtml(p.name)}</span>${
-        p.online ? "" : '<small class="wz-seat-offline">не в сети</small>'
+        p.online ? (sub ? `<small class="wz-seat-sub">${escapeHtml(sub)}</small>` : "") : '<small class="wz-seat-offline">не в сети</small>'
       }</span>
       <span class="players-dot ${p.online ? "on" : ""}" title="${p.online ? "в сети" : "не в сети"}"></span>
       ${tag ? `<span class="wz-seat-tag${isMe ? " me" : ""}">${tag}</span>` : ""}
     `;
+    // тап по игроку с аккаунтом или другу открывает карточку («＋ В друзья»)
+    if (p.relation && p.relation !== "me") {
+      seat.classList.add("fr-tappable");
+      seat.addEventListener("click", (e) => {
+        if (e.target.closest(".wz-seat-kick")) return;
+        openPlayerCard(p, friendCtx(state, code, token));
+      });
+    }
     // the host can remove anyone who is not coming (two taps, so it isn't an accident)
     if (isHost && !isDisplay && !p.isHost && !isMe) {
       const kickBtn = document.createElement("button");
@@ -149,7 +198,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     } else {
       const waitMsg = document.createElement("p");
       waitMsg.className = "wz-note";
-      waitMsg.textContent = "Ждём, пока хост начнёт игру…";
+      waitMsg.textContent = "Ждём, пока хост начнёт игру… 📱 Играем каждый со своего телефона.";
       root.appendChild(waitMsg);
     }
   }

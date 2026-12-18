@@ -1,8 +1,11 @@
+import { rematchButton } from "../onlineUi.js";
 import { api, authApi } from "../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../storage.js";
 import { navigate } from "../router.js";
 import { createAvatarPicker, avatarHtml, parseAvatarValue } from "../avatarPicker.js";
+import { avatarWithBadge, decorateScoreRow, friendCtx, withRelations } from "../friendBadges.js";
 import { escapeHtml } from "../utils.js";
+import { secretBanner, SECRET_TEXTS } from "../secretBanner.js";
 import { mountWizardFrame } from "../wizard.js";
 import { pickTestPlayer, testJoinMode } from "../devTools.js";
 import { renderSeatClaim } from "../seatClaim.js";
@@ -10,10 +13,10 @@ import { renderLobbyView } from "../lobby.js";
 import {
   clearClaimRequests,
   closePlayersPanel,
-  openPlayersPanel,
   refreshPlayersPanel,
   syncClaimRequests,
 } from "../hostTools.js";
+import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../gameMenu.js";
 
 const POLL_MS = 1500;
 
@@ -42,47 +45,22 @@ async function leaveFinishedRoom(state, token, code) {
 }
 
 
-async function leaveRoom(state, token, code) {
-  let authenticated = false;
-  try {
-    authenticated = Boolean((await authApi.session()).authenticated);
-  } catch (e) {
-    authenticated = false;
-  }
-  if (!authenticated) {
-    const ok = confirm(
-      "Если вы выйдете, комната будет потеряна — сохранить её можно только под аккаунтом. Выйти?"
-    );
-    if (!ok) return false;
-    if (state.me.isHost) {
-      try {
-        await api.discardRoom(code, token);
-      } catch (e) {
-        // best-effort cleanup — still leave even if this fails
-      }
-    }
-  }
-  clearSession(code);
-  navigate("/");
-  return true;
-}
-
 export function mountRoomPage(container, code, opts) {
+  closeGameMenu();
   const asDisplay = Boolean(opts && opts.asDisplay);
   let pollTimer = null;
   let lastAnsweringKey = null;
   let stopped = false;
   let lastStatus = null;
-  let menuOpen = false;
-  let closeArmedUntil = 0; // "close the room for everyone" needs a second tap
+  let prevStatus = null; // the status this screen drew last time
   let lastState = null;
   let lastView = null; // { state, token } of the latest render, for redrawing the top bar
 
   // A tap anywhere outside the open menu closes it.
   function closeMenuOnOutsideTap(e) {
-    if (!menuOpen) return;
+    if (!gameMenuIsOpen()) return;
     if (e.target.closest(".pl-menu") || e.target.closest(".pl-menu-btn")) return;
-    menuOpen = false;
+    closeGameMenu();
     const host = document.querySelector(".pl-top-host");
     if (host && lastView) drawTopBar(host);
   }
@@ -90,6 +68,7 @@ export function mountRoomPage(container, code, opts) {
 
   function stop() {
     stopped = true;
+    stopDrumIntro();
     if (pollTimer) clearTimeout(pollTimer);
     document.removeEventListener("click", closeMenuOnOutsideTap);
     clearClaimRequests();
@@ -137,7 +116,7 @@ export function mountRoomPage(container, code, opts) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: 0,
-      title: `Комната ${code}`,
+      title: `Игра ${code}`,
       onBack: () => navigate("/"),
     });
     const form = document.createElement("div");
@@ -253,12 +232,14 @@ export function mountRoomPage(container, code, opts) {
         const state = await api.getState(code, token);
         lastState = state;
         lastStatus = state.room.status;
+        watchDepartures(state, code);
         if (state.me.isHost) {
           syncClaimRequests({ code, token, claims: state.pendingClaims });
           refreshPlayersPanel();
         }
         render(state, token);
       } catch (e) {
+        if (showGoneScreen(container, code, e)) return;
         // Only a definitive "you're not in this room" response from the
         // server ends the session here — a dropped connection or a
         // momentary server hiccup throws too, but with no e.status (fetch
@@ -266,7 +247,7 @@ export function mountRoomPage(container, code, opts) {
         // of wiping a perfectly fine session.
         if (e.status === 401 || e.status === 403 || e.status === 404) {
           clearSession(code);
-          container.innerHTML = `<div class="screen center-screen"><p class="error-msg">${lastStatus === "final_results" ? "Игра завершена, комната закрыта" : e.message}</p><button class="btn" id="back-home">На главную</button></div>`;
+          container.innerHTML = `<div class="screen center-screen"><p class="error-msg">${lastStatus === "final_results" ? "Игра завершена" : e.message}</p><button class="btn" id="back-home">На главную</button></div>`;
           const backBtn = document.getElementById("back-home");
           if (backBtn) backBtn.addEventListener("click", () => navigate("/"));
           return;
@@ -277,118 +258,36 @@ export function mountRoomPage(container, code, opts) {
     tick();
   }
 
-  // Who I am, plus a menu with the rarely needed actions (the TV screen link
-  // and leaving). It lives in its own host so opening the menu redraws only
-  // this bar, not the screen below it (which may hold a half-typed answer).
+  // The header: the game and its round on the left, the menu "⋯" on the right.
+  // It lives in its own host so opening the menu redraws only this bar, not the
+  // screen below it (which may hold a half-typed answer).
   function drawTopBar(host) {
     const { state, token } = lastView;
-    host.innerHTML = "";
-    const bar = document.createElement("div");
-    bar.className = "pl-top";
-
-    const me = document.createElement("div");
-    me.className = "pl-me";
-    me.innerHTML = `<span class="pl-me-avatar">${avatarHtml(state.me)}</span><span class="pl-me-name">${escapeHtml(state.me.name)}</span>`;
-    bar.appendChild(me);
-
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "pl-menu-btn";
-    toggle.setAttribute("aria-label", "Меню комнаты");
-    toggle.setAttribute("aria-expanded", String(menuOpen));
-    toggle.textContent = "⚙️";
-    toggle.addEventListener("click", () => {
-      menuOpen = !menuOpen;
-      drawTopBar(host);
+    const room = state.room;
+    drawGameBar(host, {
+      gameType: "sentence",
+      code,
+      token,
+      state,
+      roundText: room.currentRound ? `Раунд ${room.currentRound} из ${room.totalRounds}` : null,
+      getState: () => lastState,
+      onChanged: async () => {
+        lastState = await api.getState(code, token);
+        render(lastState, token);
+      },
+      endGame: () => api.endGame(code, token),
     });
-    bar.appendChild(toggle);
-    host.appendChild(bar);
-
-    if (!menuOpen) return;
-    const menu = document.createElement("div");
-    menu.className = "pl-menu";
-
-    const displayUrl = `${window.location.origin}/r/${code}/display`;
-    const tvBtn = document.createElement("button");
-    tvBtn.type = "button";
-    tvBtn.textContent = "📺 Скопировать ссылку для ТВ-экрана";
-    tvBtn.addEventListener("click", () => {
-      navigator.clipboard.writeText(displayUrl).catch(() => {});
-      tvBtn.textContent = "✅ Ссылка скопирована";
-      setTimeout(() => {
-        menuOpen = false;
-        drawTopBar(host);
-      }, 900);
-    });
-
-    // Closing the tab already abandoned a room just fine; this makes leaving
-    // an explicit, intentional action instead of giving up silently.
-    const leaveBtn = document.createElement("button");
-    leaveBtn.type = "button";
-    leaveBtn.className = "danger";
-    leaveBtn.textContent = "🚪 Выйти из комнаты";
-    leaveBtn.addEventListener("click", async () => {
-      leaveBtn.disabled = true;
-      const left = await leaveRoom(state, token, code);
-      if (!left) leaveBtn.disabled = false;
-    });
-
-    // In the lobby the player list on the screen already does this.
-    if (state.me.isHost && state.room.status !== "lobby") {
-      const playersBtn = document.createElement("button");
-      playersBtn.type = "button";
-      playersBtn.textContent = "👥 Игроки";
-      playersBtn.addEventListener("click", () => {
-        menuOpen = false;
-        drawTopBar(host);
-        openPlayersPanel({
-          code,
-          token,
-          getState: () => lastState,
-          onChanged: async () => {
-            lastState = await api.getState(code, token);
-            render(lastState, token);
-          },
-        });
-      });
-      menu.appendChild(playersBtn);
-    }
-    menu.appendChild(tvBtn);
-    menu.appendChild(leaveBtn);
-    // the most drastic action goes last
-    if (state.me.isHost) menu.appendChild(closeRoomButton(host, state, token));
-    host.appendChild(menu);
-  }
-
-  // The host can end the room for everybody, from inside the game.
-  function closeRoomButton(host, state, token) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "danger";
-    const armed = Date.now() < closeArmedUntil;
-    btn.textContent = armed ? "⚠️ Точно закрыть для всех?" : "🗑 Закрыть комнату";
-    btn.addEventListener("click", async () => {
-      if (Date.now() >= closeArmedUntil) {
-        closeArmedUntil = Date.now() + 6000;
-        drawTopBar(host);
-        return;
-      }
-      btn.disabled = true;
-      try {
-        await api.discardRoom(code, token);
-        clearSession(code);
-        navigate("/");
-      } catch (e) {
-        closeArmedUntil = 0;
-        alert(e.message);
-        btn.disabled = false;
-      }
-    });
-    return btn;
   }
 
   function render(state, token) {
     const status = state.room.status;
+
+    // Everybody has just answered (seen live, not after a reload): the drum spins once, before the first phrase of the round.
+    if (status === "voting" && prevStatus === "answering") {
+      const subs = (state.voting && state.voting.submissions) || [];
+      playDrumIntro(subs.map((x) => x.text));
+    }
+    prevStatus = status;
 
     if (status === "answering" && !state.me.isDisplay && state.answering && !state.answering.waiting) {
       const key = "answering:" + state.answering.currentPrompt.id;
@@ -427,13 +326,61 @@ export function mountRoomPage(container, code, opts) {
   }
 }
 
+// «Барабан» between the last answer and the voting: a slot-machine drum spins and stops on «Голосуем!».
+// It plays on every phone by itself, the server waits for nothing, a tap skips it.
+let drumOverlay = null;
+let drumTimers = [];
+
+function stopDrumIntro() {
+  drumTimers.forEach((id) => clearTimeout(id));
+  drumTimers = [];
+  if (drumOverlay) drumOverlay.remove();
+  drumOverlay = null;
+}
+
+function playDrumIntro(texts) {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  stopDrumIntro();
+  const short = (t) => {
+    const x = String(t || "").trim();
+    return x.length > 26 ? x.slice(0, 25) + "…" : x;
+  };
+  const pool = texts.map(short).filter(Boolean).slice(0, 4);
+  while (pool.length < 4) pool.push("Ответ");
+  const faces = [pool[0], "?", pool[1], "?", pool[2], "?", pool[3], "Голосуем!"]
+    .map((t, k) => `<div class="dr-face" style="--k:${k}">${escapeHtml(t)}</div>`)
+    .join("");
+  const lamps = Array.from({ length: 8 }, (_, i) => `<i style="--i:${i}"></i>`).join("");
+  const ov = document.createElement("div");
+  ov.className = "dr-intro";
+  ov.innerHTML = `<div class="dr-slot"><div class="dr-lamps">${lamps}</div><div class="dr-win"><div class="dr-drum">${faces}</div></div></div>
+    <div class="dr-cap">Ответы перемешаны!</div><span class="dr-skip">тап — пропустить</span>`;
+  document.body.appendChild(ov);
+  drumOverlay = ov;
+  const finish = () => {
+    ov.classList.add("out");
+    drumTimers.push(setTimeout(() => { if (drumOverlay === ov) stopDrumIntro(); }, 450));
+  };
+  ov.addEventListener("click", () => {
+    drumTimers.forEach((id) => clearTimeout(id));
+    drumTimers = [];
+    finish();
+  });
+  drumTimers.push(setTimeout(() => {
+    if (navigator.vibrate) {
+      try { navigator.vibrate(60); } catch (e) { /* not every phone can vibrate */ }
+    }
+  }, 3200));
+  drumTimers.push(setTimeout(finish, 3600));
+}
+
 function renderDisplayHeader(state, code) {
   const header = document.createElement("div");
   header.className = "display-header";
 
   const title = document.createElement("div");
   title.className = "display-header-title";
-  title.textContent = `Комната ${code}`;
+  title.textContent = `Игра ${code}`;
   header.appendChild(title);
 
   const scores = state.players
@@ -476,8 +423,8 @@ function playersList(players) {
 function renderLobby(wrap, state, token, code) {
   renderLobbyView(wrap, state, token, code, {
     roomPath: `/r/${code}`,
-    gameTitle: "Продолжи предложение",
-    showSteps: true,
+    gameTitle: "Панчер",
+    showSteps: false, // «Кто вы» is the last step of the bar
     startGame: () => api.startGame(code, token),
   });
 }
@@ -522,17 +469,36 @@ function renderAnswering(wrap, state, token, code) {
     return;
   }
   if (a.waiting) {
+    const ps = a.players || [];
+    const isDone = (p) => p.total > 0 && p.answered >= p.total;
+    const doneCount = ps.filter(isDone).length;
     wrap.innerHTML = `
       <h2>Готово!</h2>
-      <p class="tagline">Ждём остальных игроков (${a.answeredCount}/${a.totalCount})...</p>
-      <div class="spinner"></div>
+      <p class="tagline">Ждём остальных (${doneCount} из ${ps.length})</p>
     `;
+    const wl = document.createElement("div");
+    wl.className = "wait-list";
+    ps.slice()
+      .sort((x, y) => isDone(x) - isDone(y))
+      .forEach((p) => {
+        const done = isDone(p);
+        const dots = Array.from({ length: p.total }, (_, k) => `<i class="${k < p.answered ? "on" : ""}"></i>`).join("");
+        const row = document.createElement("div");
+        row.className = "wait-row" + (done ? " done" : "") + (p.playerId === a.myId ? " me" : "");
+        row.innerHTML = `${avatarHtml(p)}<span class="wait-name">${escapeHtml(p.name)}</span>${
+          done ? '<span class="wait-st">✅ готово</span>' : `<span class="wait-dots">${dots}</span><span class="wait-st">пишет…</span>`
+        }`;
+        wl.appendChild(row);
+      });
+    wrap.appendChild(wl);
     return;
   }
   wrap.innerHTML = `
     ${roundHeaderHtml(state, `Фраза ${a.answeredCount + 1} из ${a.totalCount}`)}
     <h2 class="prompt-text">${escapeHtml(a.currentPrompt.text)}</h2>
   `;
+  const secret = secretBanner(code, SECRET_TEXTS.punch);
+  if (secret) wrap.appendChild(secret);
   const textarea = document.createElement("textarea");
   textarea.className = "answer-input";
   textarea.maxLength = 300;
@@ -587,22 +553,18 @@ function renderVoting(wrap, state, token, code) {
   }
 
   if (!v.iCanVote) {
-    const msg = document.createElement("p");
-    msg.className = "tagline";
-    msg.textContent = "Это ваша фраза — просто наблюдайте, как голосуют остальные.";
-    wrap.appendChild(msg);
+    wrap.appendChild(roleBanner("watch", "👀", "Это ваша фраза, вы наблюдаете", "Свой ответ оценивать нельзя, голосуют другие"));
     wrap.appendChild(optionsWithCounts(v.submissions));
     return;
   }
 
   if (v.alreadyVoted) {
-    const msg = document.createElement("p");
-    msg.className = "tagline";
-    msg.textContent = "Голос учтён! Ждём остальных...";
-    wrap.appendChild(msg);
+    wrap.appendChild(roleBanner("voted", "✅", "Голос отдан", "Ждём остальных…"));
     wrap.appendChild(optionsWithCounts(v.submissions));
     return;
   }
+
+  wrap.appendChild(roleBanner("vote", "🗳", "Голосуете вы!", "Нажмите на самый смешной ответ"));
 
   const list = document.createElement("div");
   list.className = "options-list";
@@ -612,6 +574,8 @@ function renderVoting(wrap, state, token, code) {
     btn.textContent = s.text;
     btn.addEventListener("click", async () => {
       list.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      btn.classList.add("vote-picked");
+      voteFlash();
       try {
         await api.vote(code, token, s.id);
       } catch (e) {
@@ -622,6 +586,32 @@ function renderVoting(wrap, state, token, code) {
     list.appendChild(btn);
   });
   wrap.appendChild(list);
+}
+
+// A colored strip that says what is expected from the player on this screen: vote, watch, or already voted.
+function roleBanner(kind, emoji, title, sub) {
+  const b = document.createElement("div");
+  b.className = "vote-banner " + kind;
+  b.innerHTML = `<span class="vb-em">${emoji}</span><div>${escapeHtml(title)}<small>${escapeHtml(sub)}</small></div>`;
+  return b;
+}
+
+// «+1 голос» flash, the same one the hat game shows when a word is guessed.
+function voteFlash() {
+  const old = document.querySelector(".hat-flash");
+  if (old) old.remove();
+  const node = document.createElement("div");
+  node.className = "hat-flash ok";
+  node.innerHTML = `<div class="hat-flash-card"><b>+1 голос</b><small>голос принят</small></div>`;
+  document.body.appendChild(node);
+  setTimeout(() => node.remove(), 1400);
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(40);
+    } catch (e) {
+      // not every phone can vibrate
+    }
+  }
 }
 
 function optionsWithCounts(submissions) {
@@ -704,7 +694,7 @@ function renderRoundResults(wrap, state, token, code) {
     .forEach((s) => {
       const row = document.createElement("div");
       row.className = "score-row";
-      row.innerHTML = `${avatarHtml(s)}<span>${escapeHtml(s.name)}</span><span class="score-points">+${s.points.toFixed(2)}</span>`;
+      row.innerHTML = `${avatarHtml(s)}<span>${escapeHtml(s.name)}${leftMark(s)}</span><span class="score-points">+${s.points.toFixed(2)}</span>`;
       roundList.appendChild(row);
     });
   wrap.appendChild(roundList);
@@ -715,7 +705,7 @@ function renderRoundResults(wrap, state, token, code) {
 function renderOverallResults(wrap, state, token, code) {
   const r = state.overallResults;
   wrap.innerHTML = `<h2>Общий рейтинг после раунда ${r.roundNumber}</h2>`;
-  wrap.appendChild(leaderboardEl(r.leaderboard));
+  wrap.appendChild(leaderboardEl(withRelations(state, r.leaderboard), friendCtx(state, code, token)));
 
   const isLastRound = r.roundNumber >= state.room.totalRounds;
   renderHostNextButton(wrap, state, token, code, isLastRound ? "Показать победителя" : "Следующий раунд");
@@ -723,17 +713,21 @@ function renderOverallResults(wrap, state, token, code) {
 
 function renderFinalResults(wrap, state, token, code) {
   const r = state.finalResults;
-  const winner = r.leaderboard[0];
+  const winner = r.leaderboard.find((x) => !x.left) || r.leaderboard[0];
   wrap.innerHTML = `<h1 class="logo">🏆 Игра окончена!</h1>`;
+  const banner = endBanner(state);
+  if (banner) wrap.appendChild(banner);
   if (winner) {
     const win = document.createElement("div");
     win.className = "winner-banner";
     win.innerHTML = `${avatarHtml(winner)}<div>Победитель: <b>${escapeHtml(winner.name)}</b></div>`;
     wrap.appendChild(win);
   }
-  wrap.appendChild(leaderboardEl(r.leaderboard));
+  wrap.appendChild(leaderboardEl(withRelations(state, r.leaderboard), friendCtx(state, code, token), true));
 
   if (!state.me.isDisplay) {
+    const again = rematchButton("sentence", state, code, token);
+    if (again) wrap.appendChild(again);
     const homeBtn = document.createElement("button");
     homeBtn.className = "wz-cta";
     homeBtn.textContent = "На главную";
@@ -760,16 +754,17 @@ function withRanks(sortedPlayers) {
   });
 }
 
-function leaderboardEl(leaderboard) {
+function leaderboardEl(leaderboard, ctx, final) {
   const list = document.createElement("div");
   list.className = "score-list";
   withRanks(leaderboard).forEach(({ player: p, rank }) => {
     const medal = RANK_MEDALS[rank];
     const row = document.createElement("div");
     row.className = "score-row" + (medal ? ` score-row-top rank-${rank}` : "");
-    row.innerHTML = `<span class="rank">${medal || rank}</span>${avatarHtml(p)}<span>${escapeHtml(
+    row.innerHTML = `<span class="rank">${medal || rank}</span>${avatarWithBadge(p)}<span>${escapeHtml(
       p.name
-    )}</span><span class="score-points">${p.totalScore.toFixed(2)}</span>`;
+    )}${leftMark(p)}</span><span class="score-points">${p.totalScore.toFixed(2)}</span>`;
+    if (ctx) decorateScoreRow(row, p, ctx, { inline: !!final });
     list.appendChild(row);
   });
   return list;

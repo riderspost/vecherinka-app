@@ -12,6 +12,7 @@ import re
 import threading
 import time
 
+from .history import record_room
 from .rooms_common import gen_id
 
 MIN_PLAYERS = 4
@@ -203,8 +204,8 @@ def _form_teams_if_ready(db, room):
         db.execute("INSERT INTO hat_teams (room_id, team_idx) VALUES (?, ?)", (room["id"], t_idx))
         for o_idx, pid in enumerate(group):
             db.execute(
-                "INSERT INTO hat_members (room_id, player_id, team_idx, order_idx) VALUES (?, ?, ?, ?)",
-                (room["id"], pid, t_idx, o_idx),
+                "INSERT INTO hat_members (room_id, player_id, team_idx, order_idx, origin_team) VALUES (?, ?, ?, ?, ?)",
+                (room["id"], pid, t_idx, o_idx, t_idx),
             )
     db.execute("UPDATE hat_state SET phase = ? WHERE room_id = ?", (PHASE_TEAMS, room["id"]))
     db.commit()
@@ -229,8 +230,9 @@ def advance(db, room):
     next round."""
     with _lock:
         st = get_state(db, room["id"])
+        _require_not_paused(st)
         if st["phase"] == PHASE_TEAMS:
-            _start_round(db, room, 1, first_team=0)
+            _start_round(db, room, 1, first_team=_playable_from(db, room["id"], 0))
         elif st["phase"] == PHASE_ROUND_INTRO:
             _prepare_turn(db, room, st["current_team"])
         elif st["phase"] == PHASE_TURN_RESULT:
@@ -247,7 +249,9 @@ def advance(db, room):
             if st["round_number"] >= TOTAL_ROUNDS:
                 finish_game(db, room)
             else:
-                _start_round(db, room, st["round_number"] + 1, first_team=st["current_team"])
+                _start_round(
+                    db, room, st["round_number"] + 1, first_team=_playable_from(db, room["id"], st["current_team"])
+                )
         else:
             raise HatError("Сейчас нечего продолжать")
 
@@ -343,6 +347,7 @@ def _prepare_turn(db, room, team_idx):
 def start_turn(db, room, player):
     with _lock:
         st = get_state(db, room["id"])
+        _require_not_paused(st)
         if st["phase"] != PHASE_TURN_READY:
             raise HatError("Сейчас не время начинать ход")
         if st["explainer_id"] != player["id"]:
@@ -572,7 +577,152 @@ def skip_turn(db, room):
         _end_turn(db, room, "skipped")
 
 
-def finish_game(db, room):
-    db.execute("UPDATE rooms SET status = 'finished' WHERE id = ?", (room["id"],))
-    db.execute("UPDATE hat_state SET phase = ? WHERE room_id = ?", (PHASE_ROUND_RESULT, room["id"]))
+def finish_game(db, room, reason=None):
+    db.execute("UPDATE rooms SET status = 'finished', end_reason = ? WHERE id = ?", (reason, room["id"]))
+    db.execute(
+        "UPDATE hat_state SET phase = ?, pending_rebalance = NULL WHERE room_id = ?",
+        (PHASE_ROUND_RESULT, room["id"]),
+    )
     db.commit()
+    record_room(db, room)
+
+
+# ---- a player leaves after the teams are drawn ----
+
+
+def pending_ids(st):
+    """Players who stayed alone in a pair and wait for the host to pick their team."""
+    raw = (st["pending_rebalance"] if st else None) or ""
+    return [x for x in raw.split(",") if x]
+
+
+def _set_pending(db, room, ids):
+    db.execute(
+        "UPDATE hat_state SET pending_rebalance = ? WHERE room_id = ?",
+        (",".join(ids) or None, room["id"]),
+    )
+    db.commit()
+
+
+def _require_not_paused(st):
+    if st and pending_ids(st):
+        raise HatError("Игра на паузе: ждём, пока ведущий выберет команду")
+
+
+def _team_rows(db, room_id):
+    return db.execute("SELECT * FROM hat_teams WHERE room_id = ? ORDER BY team_idx", (room_id,)).fetchall()
+
+
+def _can_play(db, room_id, team_idx, members=None, team=None):
+    """A team takes turns when it has at least two players and is not frozen."""
+    members = members if members is not None else team_members(db, room_id)
+    team = team or db.execute(
+        "SELECT * FROM hat_teams WHERE room_id = ? AND team_idx = ?", (room_id, team_idx)
+    ).fetchone()
+    return bool(team) and not team["frozen"] and len(members.get(team_idx, [])) >= 2
+
+
+def playable_teams(db, room_id):
+    members = team_members(db, room_id)
+    return [t["team_idx"] for t in _team_rows(db, room_id) if _can_play(db, room_id, t["team_idx"], members, t)]
+
+
+def _playable_from(db, room_id, idx):
+    """The first team from idx (going round) that can take a turn; idx itself if none can."""
+    teams = [t["team_idx"] for t in _team_rows(db, room_id)]
+    playable = set(playable_teams(db, room_id))
+    if not teams or not playable:
+        return idx
+    ordered = sorted(teams, key=lambda t: (t < idx, t))
+    return next((t for t in ordered if t in playable), idx)
+
+
+def team_of(db, room_id, player_id):
+    row = db.execute(
+        "SELECT team_idx FROM hat_members WHERE room_id = ? AND player_id = ?", (room_id, player_id)
+    ).fetchone()
+    return row["team_idx"] if row else None
+
+
+def _freeze(db, room_id, team_idx):
+    db.execute("UPDATE hat_teams SET frozen = 1 WHERE room_id = ? AND team_idx = ?", (room_id, team_idx))
+
+
+def _settle_after_change(db, room):
+    """The teams changed: a team that cannot walk any more is passed over, a turn that
+    was waiting for someone who is gone is prepared again, and with fewer than two
+    teams able to walk the game ends."""
+    st = get_state(db, room["id"])
+    if len(playable_teams(db, room["id"])) < 2:
+        finish_game(db, room, "min_players")
+        return
+    if pending_ids(st):
+        return
+    cur = st["current_team"]
+    if st["phase"] == PHASE_TURN_RUNNING:
+        return  # the turn ends by its timer; the next team is chosen then
+    if not _can_play(db, room["id"], cur):
+        cur = _playable_from(db, room["id"], cur)
+        db.execute("UPDATE hat_state SET current_team = ? WHERE room_id = ?", (cur, room["id"]))
+        db.commit()
+        if st["phase"] == PHASE_TURN_READY:
+            _prepare_turn(db, room, cur)
+    elif st["phase"] == PHASE_TURN_READY:
+        # the pair may have lost its explainer or guesser
+        active = {p["id"] for p in get_active_players(db, room["id"])}
+        if st["explainer_id"] not in active or st["guesser_id"] not in active:
+            _prepare_turn(db, room, cur)
+
+
+def player_left(db, room, player_id):
+    """Somebody left the game after the teams were drawn (nothing is paid back: their
+    words stay in the hat and their team's points stay in the table)."""
+    with _lock:
+        st = get_state(db, room["id"])
+        if not st or st["phase"] == PHASE_WRITING:
+            return
+        idx = team_of(db, room["id"], player_id)
+        pending = [p for p in pending_ids(st) if p != player_id]
+        if idx is not None:
+            left = team_members(db, room["id"]).get(idx, [])
+            if not left:
+                _freeze(db, room["id"], idx)
+            elif len(left) == 1:
+                # a pair lost one: the one who stayed cannot play alone
+                pending.append(left[0]["id"])
+        _set_pending(db, room, pending)
+        _settle_after_change(db, room)
+
+
+def _place_player(db, room, player_id, team_idx):
+    """Moves a lone player into a team (it becomes a team of three) and goes on."""
+    old = team_of(db, room["id"], player_id)
+    nxt = db.execute(
+        "SELECT COALESCE(MAX(order_idx), -1) + 1 AS n FROM hat_members WHERE room_id = ? AND team_idx = ?",
+        (room["id"], team_idx),
+    ).fetchone()["n"]
+    db.execute(
+        "UPDATE hat_members SET team_idx = ?, order_idx = ? WHERE room_id = ? AND player_id = ?",
+        (team_idx, nxt, room["id"], player_id),
+    )
+    if old is not None and old != team_idx:
+        _freeze(db, room["id"], old)
+    st = get_state(db, room["id"])
+    _set_pending(db, room, [p for p in pending_ids(st) if p != player_id])
+    _settle_after_change(db, room)
+
+
+def rebalance(db, room, player_id, team_idx):
+    """The host picks the team for a player who stayed alone in a pair."""
+    with _lock:
+        st = get_state(db, room["id"])
+        if not st or player_id not in pending_ids(st):
+            raise HatError("Этого игрока не нужно переводить")
+        options = [
+            t
+            for t in playable_teams(db, room["id"])
+            if not any(m["id"] == player_id for m in team_members(db, room["id"]).get(t, []))
+        ]
+        if team_idx not in options:
+            raise HatError("В эту команду перевести нельзя")
+        _place_player(db, room, player_id, team_idx)

@@ -16,7 +16,7 @@ def test_host_can_remove_player_in_lobby(client):
 
     resp = client.get(f"/api/fanty/rooms/{code}/state?token={bob['token']}")
     assert resp.status_code == 403
-    assert "удалили" in resp.get_json()["error"]
+    assert resp.get_json()["removed"] == "kicked"
 
 
 def test_remove_blocked_below_min_players(client):
