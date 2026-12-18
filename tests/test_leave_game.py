@@ -238,7 +238,7 @@ def test_hat_too_few_teams_end_the_game(client):
 def test_hat_a_player_who_left_stays_in_the_results_and_the_host_ends_it(client):
     code, tokens, leaver, stayer, ids = pair_breaks(client)
     assert test_hat.post(client, f"/rooms/{code}/end", token=tokens[0]).status_code == 200
-    s = test_hat.state(client, code, tokens[1])
+    s = test_hat.state(client, code, stayer)  # not tokens[1]: they may be the one who left
     assert s["room"]["status"] == "finished" and s["endReason"] == "host"
     assert len(s["leftPlayers"]) == 1
 

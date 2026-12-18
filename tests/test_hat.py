@@ -153,8 +153,10 @@ def test_time_up_ends_the_turn_and_the_next_team_is_up(client, raw_db):
     post(client, f"/rooms/{code}/start-turn", token=exp)
     post(client, f"/rooms/{code}/guess", token=exp)
 
-    # too early to end it
-    assert post(client, f"/rooms/{code}/end-turn", token=exp).status_code == 400
+    # too early to end it. The host may end any turn at any time, so this only
+    # applies when the explainer is somebody else (who explains is random).
+    if exp != host:
+        assert post(client, f"/rooms/{code}/end-turn", token=exp).status_code == 400
     raw_db.execute(
         "UPDATE hat_state SET turn_started_at = ? WHERE room_id = (SELECT id FROM rooms WHERE code = ?)",
         (time.time() - hg.TURN_SECONDS - 1, code),
