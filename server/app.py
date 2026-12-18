@@ -745,7 +745,10 @@ def submit_vote(code):
 
 @app.route("/uploads/<path:filename>")
 def uploaded_file(filename):
-    return send_from_directory(UPLOAD_DIR, filename)
+    # Имена картинок уникальные (аватарки, карты), поэтому их можно держать в кеше браузера:
+    # иначе при каждой перерисовке списка аватарка запрашивается заново и мигает.
+    is_image = filename.lower().rsplit(".", 1)[-1] in ("jpg", "jpeg", "png", "webp", "gif")
+    return send_from_directory(UPLOAD_DIR, filename, max_age=86400 if is_image else None)
 
 
 STATIC_ROOT = BASE_DIR

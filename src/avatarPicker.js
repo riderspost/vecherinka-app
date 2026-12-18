@@ -259,7 +259,8 @@ function coloredEmojiHtml(emoji, color) {
 
 export function avatarHtml(player) {
   if (player.avatarType === "photo") {
-    return `<img class="avatar-img" src="/uploads/${escapeHtml(player.avatarValue)}" alt="${escapeHtml(
+    warmPhoto(player.avatarValue);
+    return `<img class="avatar-img" decoding="sync" src="/uploads/${escapeHtml(player.avatarValue)}" alt="${escapeHtml(
       player.name
     )}" />`;
   }
@@ -275,14 +276,38 @@ export function avatarHtml(player) {
 // never cached by the service worker. reuseOrCreateAvatarElement lets a
 // caller keep handing back the same node across renders when the avatar
 // itself hasn't actually changed.
-export function createAvatarElement(player) {
-  if (player.avatarType === "photo") {
-    const img = document.createElement("img");
-    img.className = "avatar-img";
-    img.src = `/uploads/${player.avatarValue}`;
-    img.alt = player.name;
-    return img;
+// Фото берём из кеша: клон уже загруженной картинки показывается сразу, без
+// пустого мигания, даже если список вокруг пересобрали.
+const photoProto = new Map();
+
+function photoElement(player) {
+  const src = `/uploads/${player.avatarValue}`;
+  let proto = photoProto.get(src);
+  if (!proto) {
+    proto = document.createElement("img");
+    proto.className = "avatar-img";
+    proto.decoding = "sync";
+    proto.src = src;
+    photoProto.set(src, proto);
   }
+  const img = proto.cloneNode(false);
+  img.alt = player.name || "";
+  return img;
+}
+
+// Строковая версия (avatarHtml) тоже прогревает кеш, чтобы повторный показ был мгновенным.
+function warmPhoto(value) {
+  const src = `/uploads/${value}`;
+  if (photoProto.has(src) || typeof document === "undefined") return;
+  const proto = document.createElement("img");
+  proto.className = "avatar-img";
+  proto.decoding = "sync";
+  proto.src = src;
+  photoProto.set(src, proto);
+}
+
+export function createAvatarElement(player) {
+  if (player.avatarType === "photo") return photoElement(player);
   const { emoji, color } = parseAvatarValue(player.avatarValue);
   const span = document.createElement("span");
   span.className = "avatar-emoji";

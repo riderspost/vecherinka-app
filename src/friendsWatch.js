@@ -5,6 +5,7 @@
 import { friendsApi } from "./api.js";
 import { navigate } from "./router.js";
 import { createAvatarElement } from "./avatarPicker.js";
+import { sameSig } from "./renderGuard.js";
 
 const POLL_MS = 45000;
 export const FRIENDS_CHANGED = "plynger:friends-changed";
@@ -27,6 +28,10 @@ export function mountFriendsWatch({ root, badge, bannerSlot }) {
 
   function drawBanner(summary) {
     if (!bannerSlot) return;
+    // та же плашка: не пересобираем, аватарка не мигает
+    const f0 = summary.first || {};
+    const sig = [summary.incoming, f0.requestId, f0.name, f0.avatarType, f0.avatarValue];
+    if (sameSig(bannerSlot, sig) && (bannerSlot.firstChild || !summary.incoming)) return;
     bannerSlot.innerHTML = "";
     if (!summary.incoming || !summary.first) return;
     const first = summary.first;

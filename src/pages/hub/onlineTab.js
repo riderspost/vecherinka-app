@@ -2,6 +2,7 @@
 // Фильтр по игре, список (обновляется раз в 5 секунд, только пока экран открыт), «Создать открытую игру».
 // Автоподбора нет: человек сам выбирает игру из списка.
 
+import { sameSig } from "../../renderGuard.js";
 import { navigate } from "../../router.js";
 import { onlineApi } from "../../api.js";
 import { GAMES, gameById, playersWord } from "../../games.js";
@@ -111,6 +112,7 @@ function start(holder) {
   holder.append(filters, create, list, foot);
 
   function drawFilters() {
+    if (sameSig(filters, [filter, data.counts]) && filters.firstChild) return;
     filters.innerHTML = "";
     const all = Object.values(data.counts).reduce((a, b) => a + b, 0);
     [{ id: "all", label: "Все игры", n: all }, ...ONLINE_GAMES.map((g) => ({ id: g.id, label: g.title, n: data.counts[g.id] || 0 }))].forEach((f) => {
@@ -128,6 +130,9 @@ function start(holder) {
   }
 
   function drawList() {
+    // тот же список игр (и те же подписи «ждёт 2 мин»): не пересобираем, аватарки не мигают
+    const sig = [filter, loaded, failed, data.banned, (data.games || []).map((g) => [g.code, g.gameType, g.hostName, g.hostAvatarType, g.hostAvatarValue, g.mine, g.hostIsFriend, g.friendsInside, g.players, g.maxPlayers, waitText(g.waitingSeconds)])];
+    if (sameSig(list, sig) && list.firstChild) return;
     list.innerHTML = "";
     if (data.banned) {
       list.appendChild(el("div", "hist-empty", "Открытые игры для вас сейчас закрыты. Играть с друзьями и по коду можно."));

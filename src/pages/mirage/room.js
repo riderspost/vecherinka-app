@@ -1,4 +1,5 @@
 import { rematchButton } from "../../onlineUi.js";
+import { sameSig } from "../../renderGuard.js";
 import { api, authApi, mirageApi } from "../../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../../storage.js";
 import { pickTestPlayer, testJoinMode } from "../../devTools.js";
@@ -555,6 +556,8 @@ export function mountMirageRoomPage(container, code) {
     wrap.appendChild(count);
     const paint = (slots, st) => {
       const byId2 = playersMap(st);
+      const ssig = slots.map((slot) => { const pl = byId2[slot.playerId]; return [slot.playerId, slot.done, pl && pl.name, pl && pl.avatarType, pl && pl.avatarValue]; });
+      if (sameSig(strip, ssig)) return;
       strip.innerHTML = slots
         .map((slot) => {
           const pl = byId2[slot.playerId];
@@ -918,9 +921,12 @@ export function mountMirageRoomPage(container, code) {
       const byId = playersMap(st);
       mm.table.forEach((c) => {
         const chips = carousel.querySelector(`.mr-chips[data-card="${c.cardId}"]`);
-        if (chips) chips.innerHTML = avatarsRow(c.voterIds.map((id) => byId[id]).filter(Boolean));
+        const voters = c.voterIds.map((id) => byId[id]).filter(Boolean);
+        // те же голосующие: аватарки не пересобираем (не мигают)
+        if (chips && !sameSig(chips, voters.map((v) => [v.id, v.name, v.avatarType, v.avatarValue]))) chips.innerHTML = avatarsRow(voters);
       });
-      waits.innerHTML = waitingList(mm.voters, byId, "✓ проголосовал(а)", "думает…");
+      const wsig = (mm.voters || []).map((x) => { const pl = byId[x.playerId]; return [x.playerId, x.done, pl && pl.name, pl && pl.avatarType, pl && pl.avatarValue]; });
+      if (!sameSig(waits, wsig)) waits.innerHTML = waitingList(mm.voters, byId, "✓ проголосовал(а)", "думает…");
     }
     paintLive(m, state);
     setCurrent(current, false);

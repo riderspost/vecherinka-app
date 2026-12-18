@@ -5,6 +5,7 @@ import { friendsGameApi } from "./api.js";
 import { gameById, playersWord } from "./games.js";
 import { navigate } from "./router.js";
 import { createAvatarElement } from "./avatarPicker.js";
+import { sameSig, forgetSig } from "./renderGuard.js";
 
 const POLL_MS = 10000;
 let timer = null;
@@ -21,10 +22,16 @@ export function mountInviteBanner(parent, beforeEl, session) {
   function draw(invites) {
     const inv = invites.find((i) => !hiddenIds.has(i.id));
     if (!inv) {
+      forgetSig(box);
       box.hidden = true;
       return;
     }
     const game = gameById(inv.gameType);
+    // та же плашка, что и в прошлый раз: не пересобираем (аватарка не мигает)
+    if (sameSig(box, [inv.id, inv.gameType, inv.code, inv.fromName, inv.fromAvatarType, inv.fromAvatarValue, inv.playerCount]) && box.firstChild) {
+      box.hidden = false;
+      return;
+    }
     box.innerHTML = "";
     const av = document.createElement("span");
     av.className = "ib-av";

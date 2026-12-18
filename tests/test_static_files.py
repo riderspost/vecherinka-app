@@ -79,3 +79,19 @@ def test_front_end_routes_still_fall_back_to_the_app(client):
         res = client.get(path)
         assert res.status_code == 200
         assert "<title>" in res.get_data(as_text=True)
+
+
+def test_uploaded_images_are_cacheable_so_avatars_do_not_blink(client, tmp_path):
+    import os
+    from server.rooms_common import UPLOAD_DIR
+
+    name = "zz_cache_probe.png"
+    path = os.path.join(UPLOAD_DIR, name)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+    try:
+        res = client.get(f"/uploads/{name}")
+        assert res.status_code == 200
+        assert "max-age" in res.headers.get("Cache-Control", "")
+    finally:
+        os.remove(path)

@@ -3,6 +3,7 @@
 
 import { api } from "./api.js";
 import { avatarHtml } from "./avatarPicker.js";
+import { sameSig } from "./renderGuard.js";
 import { escapeHtml } from "./utils.js";
 import { playersWord } from "./games.js";
 import { enableSwipeDown } from "./swipeSheet.js";
@@ -88,7 +89,12 @@ export function openPlayersPanel({ code, token, getState, onChanged }) {
 
 export function refreshPlayersPanel() {
   // not while it is being dragged away: redrawing would drop the sheet from under the finger
-  if (panelEl && !panelEl.querySelector(".players-panel")?.__dragging) drawPanel();
+  if (!panelEl || panelEl.querySelector(".players-panel")?.__dragging) return;
+  // тот же список и те же кнопки: не перерисовываем, чтобы аватарки не мигали
+  const st = panelCtx.getState();
+  const sig = [panelCtx.armed, st.room.status, st.minPlayers, st.players.map((p) => [p.id, p.name, p.avatarType, p.avatarValue, p.online, p.isHost, p.isDisplay])];
+  if (sameSig(panelEl, sig) && panelEl.firstChild && panelEl.firstChild.firstChild) return;
+  drawPanel();
 }
 
 function drawPanel() {

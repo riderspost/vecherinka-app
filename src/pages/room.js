@@ -2,6 +2,7 @@ import { rematchButton } from "../onlineUi.js";
 import { api, authApi } from "../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../storage.js";
 import { navigate } from "../router.js";
+import { sameSig } from "../renderGuard.js";
 import { createAvatarPicker, avatarHtml, parseAvatarValue } from "../avatarPicker.js";
 import { avatarWithBadge, decorateScoreRow, friendCtx, withRelations } from "../friendBadges.js";
 import { escapeHtml } from "../utils.js";
@@ -273,13 +274,13 @@ export function mountRoomPage(container, code, opts) {
       getState: () => lastState,
       onChanged: async () => {
         lastState = await api.getState(code, token);
-        render(lastState, token);
+        render(lastState, token, true);
       },
       endGame: () => api.endGame(code, token),
     });
   }
 
-  function render(state, token) {
+  function render(state, token, force) {
     const status = state.room.status;
 
     // Everybody has just answered (seen live, not after a reload): the drum spins once, before the first phrase of the round.
@@ -296,6 +297,11 @@ export function mountRoomPage(container, code, opts) {
     } else {
       lastAnsweringKey = null;
     }
+
+    // Ничего не изменилось с прошлого опроса: экран не трогаем, аватарки не мигают.
+    lastView = { state, token };
+    if (!force && sameSig(container, [token, state]) && container.firstChild) return;
+    if (force) sameSig(container, [token, state]);
 
     container.innerHTML = "";
     const page = document.createElement("div");

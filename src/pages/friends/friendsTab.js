@@ -1,4 +1,5 @@
 import { navigate } from "../../router.js";
+import { sameSig } from "../../renderGuard.js";
 import { friendsApi, isSignedIn, onlineApi } from "../../api.js";
 import { createAvatarElement } from "../../avatarPicker.js";
 import { openBottomSheet } from "../../swipeSheet.js";
@@ -298,6 +299,14 @@ export function renderFriendsTab(shell) {
     segFriends.setAttribute("aria-selected", String(tab === "friends"));
     segRequests.setAttribute("aria-selected", String(tab === "requests"));
     segRequests.classList.toggle("has-new", data.incoming.length > 0);
+    // опрос принёс то же самое: список не пересобираем, аватарки не мигают
+    const sig = [
+      tab,
+      data.friends.map((f) => ({ ...f, lastSeenAt: f.online ? 0 : lastSeenText(f.lastSeenAt, data.now) })),
+      data.incoming,
+      data.outgoing,
+    ];
+    if (sameSig(view, sig) && view.firstChild) return;
     view.innerHTML = "";
     if (tab === "friends") drawFriends();
     else drawRequests();
