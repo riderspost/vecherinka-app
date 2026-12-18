@@ -43,7 +43,9 @@ export function friendActionEl(p, ctx) {
   box.className = "fr-action";
   const paint = () => {
     box.innerHTML = "";
-    if (p.relation === "friend") {
+    if (p.blocked) {
+      box.innerHTML = `<small class="fr-tag">заблокирован</small>`;
+    } else if (p.relation === "friend") {
       box.innerHTML = `<small class="fr-tag fr-tag-friend">друг</small>`;
     } else if (p.relation === "guest") {
       box.innerHTML = `<small class="fr-tag">гость</small>`;
@@ -141,7 +143,10 @@ function openReportSheet(p, ctx) {
             sheetText(content, `Хотите не встречаться с ${p.name}?`);
             content.appendChild(
               sheetButton(`🚫 Заблокировать ${p.name}`, "danger", async () => {
-                if (await blockPlayer(p, ctx)) close();
+                if (await blockPlayer(p, ctx)) {
+                  p.blocked = true;
+                  close();
+                }
               })
             );
           }
@@ -187,10 +192,10 @@ export function openPlayerCard(p, ctx) {
       head.className = "fr-card";
       const line =
         p.relation === "friend"
-          ? "Друг · есть аккаунт"
+          ? p.blocked ? "Друг · заблокирован" : "Друг · есть аккаунт"
           : p.relation === "account"
-          ? "Не в друзьях · есть аккаунт"
-          : "Без аккаунта, добавить нельзя";
+          ? p.blocked ? "Заблокирован" : "Не в друзьях · есть аккаунт"
+          : "гость";
       const games = typeof p.games === "number" ? ` · игр: ${p.games}` : "";
       head.innerHTML = `<div class="fr-card-av">${avatarWithBadge(p)}</div><b>${escapeHtml(p.name)}</b><small>${line}${games}</small>`;
       content.appendChild(head);
@@ -203,18 +208,36 @@ export function openPlayerCard(p, ctx) {
 
       const actions = document.createElement("div");
       actions.className = "on-actions";
-      actions.appendChild(
-        sheetButton("⚑ Пожаловаться", "", () => {
-          close();
-          openReportSheet(p, ctx);
-        })
-      );
-      if ((p.relation === "friend" || p.relation === "account") && ctx.canAdd) {
+      // гость без аккаунта: жаловаться и блокировать нельзя, остаётся только подпись «гость»
+      const isGuest = p.relation === "guest";
+      if (!isGuest) {
+        actions.appendChild(
+          sheetButton("⚑ Пожаловаться", "", () => {
+            close();
+            openReportSheet(p, ctx);
+          })
+        );
+      }
+      if (p.blocked && ctx.canAdd) {
+        const unblock = sheetButton("Разблокировать", "", async () => {
+          unblock.disabled = true;
+          try {
+            await onlineApi.unblockPlayer(ctx.code, ctx.token, p.id);
+            p.blocked = false;
+            close();
+          } catch (e) {
+            alert(e.message);
+            unblock.disabled = false;
+          }
+        });
+        actions.appendChild(unblock);
+      } else if ((p.relation === "friend" || p.relation === "account") && ctx.canAdd) {
         const block = sheetButton("🚫 Заблокировать", "danger", async () => {
           block.disabled = true;
           if (await blockPlayer(p, ctx)) {
+            p.blocked = true;
             content.innerHTML = "";
-            sheetText(content, `${p.name} заблокирован(а). Вы не встретитесь в открытых играх, а человек об этом не узнает. Разблокировать можно в Настройках → Приватность.`);
+            sheetText(content, `${p.name} заблокирован(а). Вы не встретитесь в открытых играх и не будете звать друг друга, а человек об этом не узнает. Друзьями вы остаётесь. Разблокировать можно в Настройках → Приватность или во вкладке «Друзья».`);
             content.appendChild(sheetButton("Понятно", "primary", close));
           } else block.disabled = false;
         });

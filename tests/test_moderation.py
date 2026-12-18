@@ -69,17 +69,17 @@ def test_report_saves_snapshot_and_validates(client, raw_db):
     assert raw_db.execute("SELECT COUNT(*) AS n FROM reports").fetchone()["n"] == 1
 
 
-def test_guest_cannot_report_and_guest_target_is_stored(client, raw_db):
+def test_guest_cannot_report_and_cannot_be_reported(client, raw_db):
     app = client.application
     users = make_users(app, raw_db, 2)
     code, seats = room_with(users)
     guest = app.test_client()
     j = guest.post(f"/api/rooms/{code}/join", json={"name": "Гость", "avatarType": "emoji", "avatarValue": "🦁"}).get_json()
     assert report(guest, code, seats[0][0], j["token"]).status_code == 403
+    # на гостя жаловаться нельзя: его нельзя ни заблокировать, ни забанить
     r = report(users[1][0], code, j["playerId"], seats[1][1])
-    assert r.status_code == 200
-    row = raw_db.execute("SELECT reported_user_id, reported_name FROM reports").fetchone()
-    assert row["reported_user_id"] is None and row["reported_name"] == "Гость"
+    assert r.status_code == 400
+    assert raw_db.execute("SELECT COUNT(*) AS n FROM reports").fetchone()["n"] == 0
 
 
 def test_autoban_after_three_distinct_reporters(client, raw_db):

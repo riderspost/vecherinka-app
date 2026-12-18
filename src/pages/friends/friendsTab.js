@@ -1,5 +1,5 @@
 import { navigate } from "../../router.js";
-import { friendsApi, isSignedIn } from "../../api.js";
+import { friendsApi, isSignedIn, onlineApi } from "../../api.js";
 import { createAvatarElement } from "../../avatarPicker.js";
 import { openBottomSheet } from "../../swipeSheet.js";
 import { openInstallSheet } from "../../installSheet.js";
@@ -83,6 +83,24 @@ function openFriendSheet(friend, onDone) {
       head.appendChild(el("b", "", friend.name));
       content.appendChild(head);
       const list = el("div", "hub-list");
+      if (friend.blocked) {
+        content.appendChild(el("p", "gm-sheet-text", "Вы заблокировали этого человека: не видите игры друг друга и не получаете приглашения. Друзьями остаётесь."));
+        const unblock = el("button", "hub-row");
+        unblock.type = "button";
+        unblock.innerHTML = `<span class="hub-row-icon" aria-hidden="true">✅</span><span></span>`;
+        unblock.children[1].textContent = "Разблокировать";
+        unblock.addEventListener("click", async () => {
+          unblock.disabled = true;
+          try {
+            await onlineApi.unblock(friend.blockId);
+            close();
+            onDone();
+          } catch (e) {
+            unblock.disabled = false;
+          }
+        });
+        list.appendChild(unblock);
+      }
       const remove = el("button", "hub-row danger");
       remove.type = "button";
       remove.innerHTML = `<span class="hub-row-icon" aria-hidden="true">🗑️</span><span></span>`;
@@ -214,9 +232,9 @@ export function renderFriendsTab(shell) {
       view.appendChild(el("div", "fr-group", `${title} · ${list.length}`));
       const box = el("div", "hub-list fr-list");
       list.forEach((f) => {
-        const row = personRow(f, isOnline ? "в сети" : lastSeenText(f.lastSeenAt, data.now));
-        row.classList.toggle("fr-online", isOnline);
-        row.classList.toggle("fr-off", !isOnline);
+        const row = personRow(f, f.blocked ? "заблокирован" : isOnline ? "в сети" : lastSeenText(f.lastSeenAt, data.now));
+        row.classList.toggle("fr-online", isOnline && !f.blocked);
+        row.classList.toggle("fr-off", !isOnline || !!f.blocked);
         row.addEventListener("click", () => openFriendSheet(f, load));
         box.appendChild(row);
       });

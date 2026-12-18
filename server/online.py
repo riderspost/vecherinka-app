@@ -67,6 +67,14 @@ def is_blocked_pair(db, a, b):
     )
 
 
+def blocked_by(db, user_id):
+    """Кого заблокировал сам человек (в одну сторону)."""
+    if not user_id:
+        return set()
+    rows = db.execute("SELECT blocked_id FROM user_blocks WHERE user_id = ?", (user_id,)).fetchall()
+    return {r["blocked_id"] for r in rows}
+
+
 def blocked_with(db, user_id):
     """Все, с кем у человека блок в любую сторону."""
     rows = db.execute(
@@ -110,7 +118,7 @@ def check_join(db, room, user_id, is_display=False):
     if user_id == host_uid:
         return
     if vis == "friends":
-        if not host_uid or not friends.are_friends(db, host_uid, user_id):
+        if not host_uid or not friends.are_friends(db, host_uid, user_id) or is_blocked_pair(db, host_uid, user_id):
             raise RoomError("Эта игра только для друзей ведущего", 403)
         return
     if is_banned(db, user_id):
@@ -169,10 +177,10 @@ def open_games():
         return jsonify({"games": [], "counts": {}, "banned": {"until": ban.get("until"), "permanent": bool(ban.get("permanent"))}})
     game = request.args.get("game")
     args = [LIST_FRESH_SECONDS, uid]
-    sql = """SELECT r.id, r.code, r.game_type, r.created_at,
+    sql = """SELECT r.id, r.code, r.game_type, r.created_at, r.visibility,
                     h.name AS host_name, h.avatar_type, h.avatar_value, h.user_id AS host_uid
              FROM rooms r JOIN players h ON h.room_id = r.id AND h.is_host = 1
-             WHERE r.visibility = 'open' AND r.status = 'lobby' AND r.device_mode = 'remote'
+             WHERE r.visibility IN ('open', 'friends') AND r.status = 'lobby' AND r.device_mode = 'remote'
                AND (r.last_active_at >= datetime('now', '-' || ? || ' seconds') OR r.created_by_user_id = ?)"""
     sql += " ORDER BY r.created_at DESC LIMIT ?"
     args.append(LIST_LIMIT)
@@ -193,7 +201,12 @@ def open_games():
     games, counts = [], {}
     for r in rows:
         members = by_room.get(r["id"], [])
-        is_mine = r["id"] in mine
+        is_mine = r["id"] in mine or r["host_uid"] == uid
+        # игры «для друзей» видны только создателю и его друзьям
+        if r["visibility"] == "friends" and not is_mine and r["host_uid"] not in my_friends:
+            continue
+        if not is_mine and r["host_uid"] in hidden:
+            continue
         # свою игру человек видит всегда (с пометкой), чужие полные не показываем
         if not is_mine and len(members) >= OPEN_MAX_PLAYERS:
             continue
@@ -216,6 +229,7 @@ def open_games():
                 "waitingSeconds": _waiting_seconds(r["created_at"]),
                 "friendsInside": len(inside),
                 "mine": is_mine,
+                "visibility": r["visibility"],
             }
         )
     games.sort(key=lambda g: not g["mine"])
@@ -287,13 +301,30 @@ def block_player(code, player_id):
     return jsonify({"ok": True})
 
 
+@online_bp.route("/rooms/<code>/players/<player_id>/unblock", methods=["POST"])
+def unblock_player(code, player_id):
+    """«Разблокировать» из карточки игрока: id людей клиенту не отдаём, поэтому по игроку комнаты."""
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+    room = get_room_or_404(db, code)
+    if not room:
+        return _error("Игра закрыта", 404)
+    me = get_player_or_404(db, room["id"], data.get("token"))
+    if not me or not me["user_id"]:
+        return _error("Нужно войти в аккаунт", 403)
+    target = db.execute(
+        "SELECT user_id FROM players WHERE id = ? AND room_id = ? AND is_display = 0", (player_id, room["id"])
+    ).fetchone()
+    if not target or not target["user_id"]:
+        return _error("Игрок не найден", 404)
+    db.execute("DELETE FROM user_blocks WHERE user_id = ? AND blocked_id = ?", (me["user_id"], target["user_id"]))
+    db.commit()
+    return jsonify({"ok": True})
+
+
 def block_user(db, user_id, blocked_id):
     db.execute("INSERT OR IGNORE INTO user_blocks (user_id, blocked_id) VALUES (?, ?)", (user_id, blocked_id))
-    # блок разрывает дружбу и снимает запросы между этими людьми
-    db.execute(
-        "DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
-        (user_id, blocked_id, blocked_id, user_id),
-    )
+    # дружба остаётся (друг в списке с пометкой «заблокирован»), снимаются только запросы в друзья
     db.execute(
         "DELETE FROM friend_requests WHERE (from_user_id = ? AND to_user_id = ?) OR (from_user_id = ? AND to_user_id = ?)",
         (user_id, blocked_id, blocked_id, user_id),

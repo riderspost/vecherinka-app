@@ -332,6 +332,8 @@ def report_player(code, player_id):
         return jsonify({"error": "Игрок не найден"}), 404
     if target["id"] == me["id"] or (target["user_id"] and target["user_id"] == reporter_id):
         return jsonify({"error": "На себя пожаловаться нельзя"}), 400
+    if not target["user_id"]:
+        return jsonify({"error": "На игрока без аккаунта пожаловаться нельзя"}), 400
     reason = data.get("reason")
     if reason not in REASONS:
         return jsonify({"error": "Выберите причину жалобы"}), 400

@@ -116,6 +116,16 @@ def are_friends(db, a, b):
     return bool(db.execute("SELECT 1 FROM friendships WHERE user_id = ? AND friend_id = ?", (a, b)).fetchone())
 
 
+def blocked_between(db, a, b):
+    """Есть ли блок между людьми в любую сторону."""
+    return bool(
+        db.execute(
+            "SELECT 1 FROM user_blocks WHERE (user_id = ? AND blocked_id = ?) OR (user_id = ? AND blocked_id = ?) LIMIT 1",
+            (a, b, b, a),
+        ).fetchone()
+    )
+
+
 def relation(db, user_id, other_id):
     """'self' | 'friend' | 'incoming' (он просит меня) | 'outgoing' (я его прошу) | 'none'."""
     if user_id == other_id:
@@ -154,6 +164,8 @@ def send_request(db, from_id, to_id, source="manual", notify=True):
     target = db.execute("SELECT id, email_verified FROM users WHERE id = ?", (to_id,)).fetchone()
     if not target or not target["email_verified"]:
         return "no_user"
+    if blocked_between(db, from_id, to_id):
+        return "no_user"  # снаружи неотличимо от «человека нет»: блок тихий
     state = relation(db, from_id, to_id)
     if state == "friend":
         return "friends"
@@ -286,12 +298,20 @@ def list_friends():
     db = get_db()
     now = time.time()
     friends = []
+    # кого я заблокировал: такой друг остаётся в списке с пометкой (блок тихий, он у другого не виден)
+    my_blocks = {
+        r["blocked_id"]: r["id"]
+        for r in db.execute("SELECT id, blocked_id FROM user_blocks WHERE user_id = ?", (user["id"],)).fetchall()
+    }
     for r in db.execute(
         "SELECT u.id, u.name, u.avatar_type, u.avatar_value, u.last_seen_at FROM friendships f "
         "JOIN users u ON u.id = f.friend_id WHERE f.user_id = ? ORDER BY u.name COLLATE NOCASE LIMIT ?",
         (user["id"], MAX_FRIENDS),
     ).fetchall():
         item = _person(r)
+        item["blocked"] = r["id"] in my_blocks
+        if item["blocked"]:
+            item["blockId"] = my_blocks[r["id"]]
         item["online"] = bool(r["last_seen_at"] and r["last_seen_at"] >= now - ONLINE_WINDOW)
         item["lastSeenAt"] = r["last_seen_at"]
         friends.append(item)

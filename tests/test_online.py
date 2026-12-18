@@ -2,7 +2,7 @@
 
 import time
 
-from tests.test_game_friends import join, login, make_friends, new_room, players_of, user
+from tests.test_game_friends import join, login, make_friends, new_room, players_of, set_seen, user
 
 REVERSE = "/api/reverse/rooms"
 MIRAGE = "/api/mirage/rooms"
@@ -226,17 +226,71 @@ def test_block_rules(client, raw_db):
     assert go(host_c, "nobody", other["playerId"]).status_code == 403
 
 
-def test_block_removes_friendship_and_stops_requests(client, raw_db):
+def test_block_keeps_friendship_but_stops_requests_and_invites(client, raw_db):
     app = client.application
     host_c, host_id = user(app, raw_db, "host@example.com")
     other_c, other_id = user(app, raw_db, "other@example.com")
     make_friends(raw_db, host_id, other_id)
+    set_seen(raw_db, other_id, 5)
     room = new_room(host_c)
     other = join(other_c, room["code"], "Другой", "🐼")
     host_c.post(f"/api/rooms/{room['code']}/players/{other['playerId']}/block", json={"token": room["token"]})
-    assert raw_db.execute("SELECT COUNT(*) FROM friendships").fetchone()[0] == 0
+    # дружба на месте, у блокирующего друг помечен, у заблокированного пометки нет
+    assert raw_db.execute("SELECT COUNT(*) FROM friendships").fetchone()[0] == 2
+    mine = host_c.get("/api/friends").get_json()["friends"]
+    assert len(mine) == 1 and mine[0]["blocked"] is True and mine[0]["blockId"]
+    theirs = other_c.get("/api/friends").get_json()["friends"]
+    assert len(theirs) == 1 and theirs[0]["blocked"] is False
+    assert players_of(host_c, room["code"], room["token"])["Другой"]["blocked"] is True
+    assert "blocked" not in players_of(other_c, room["code"], other["token"])["Хост"]
+    # новых запросов нет в обе стороны
     r = other_c.post(f"/api/rooms/{room['code']}/players/{room['playerId']}/befriend", json={"token": other["token"]})
     assert r.status_code == 400
+    # приглашения не создаются: ни блокирующий, ни заблокированный друг друга не зовут
+    rev = new_room(host_c, "/api/reverse/rooms")
+    assert host_c.get(f"/api/rooms/{rev['code']}/invitable?token={rev['token']}").get_json()["friends"] == []
+    assert host_c.post(f"/api/rooms/{rev['code']}/invite", json={"token": rev["token"], "userIds": [other_id]}).status_code == 409
+    rev2 = new_room(other_c, "/api/reverse/rooms")
+    assert other_c.get(f"/api/rooms/{rev2['code']}/invitable?token={rev2['token']}").get_json()["friends"] == []
+    # разблокировали: друг снова в списке для приглашений
+    host_c.post(f"/api/blocks/{mine[0]['blockId']}/remove")
+    assert host_c.get("/api/friends").get_json()["friends"][0]["blocked"] is False
+    assert len(host_c.get(f"/api/rooms/{rev['code']}/invitable?token={rev['token']}").get_json()["friends"]) == 1
+
+
+def test_unblock_from_player_card_and_pending_invite_hidden(client, raw_db):
+    app = client.application
+    host_c, host_id = user(app, raw_db, "host@example.com")
+    other_c, other_id = user(app, raw_db, "other@example.com")
+    make_friends(raw_db, host_id, other_id)
+    set_seen(raw_db, host_id, 5)
+    set_seen(raw_db, other_id, 5)
+    rev = new_room(other_c, "/api/reverse/rooms")
+    assert other_c.post(f"/api/rooms/{rev['code']}/invite", json={"token": rev["token"], "userIds": [host_id]}).status_code == 200
+    assert len(host_c.get("/api/invites").get_json()["invites"]) == 1
+    # хост блокирует друга: уже висящее приглашение пропадает
+    room = new_room(host_c)
+    other = join(other_c, room["code"], "Другой", "🐼")
+    host_c.post(f"/api/rooms/{room['code']}/players/{other['playerId']}/block", json={"token": room["token"]})
+    assert host_c.get("/api/invites").get_json()["invites"] == []
+    r = host_c.post(f"/api/rooms/{room['code']}/players/{other['playerId']}/unblock", json={"token": room["token"]})
+    assert r.status_code == 200
+    assert raw_db.execute("SELECT COUNT(*) FROM user_blocks").fetchone()[0] == 0
+    assert len(host_c.get("/api/invites").get_json()["invites"]) == 1
+    assert host_c.post(f"/api/rooms/{room['code']}/players/{other['playerId']}/unblock", json={"token": "nobody"}).status_code == 403
+
+
+def test_blocked_friend_cannot_join_friends_only_game(client, raw_db):
+    app = client.application
+    host_c, host_id = user(app, raw_db, "host@example.com")
+    other_c, other_id = user(app, raw_db, "other@example.com")
+    make_friends(raw_db, host_id, other_id)
+    room = make_room(host_c, visibility="friends").get_json()
+    raw_db.execute("INSERT INTO user_blocks (user_id, blocked_id) VALUES (?, ?)", (host_id, other_id))
+    raw_db.commit()
+    r = other_c.post(f"/api/rooms/{room['code']}/join", json={"name": "Другой", "avatarType": "emoji", "avatarValue": "🐼"})
+    assert r.status_code == 403
+    assert all(g["code"] != room["code"] for g in listing(other_c).get_json()["games"])
 
 
 # ---- приватность ----
@@ -383,3 +437,28 @@ def test_game_idle_for_a_few_minutes_is_still_listed(client, raw_db):
     raw_db.execute("UPDATE rooms SET last_active_at = datetime('now', '-4 minutes') WHERE code = ?", (code,))
     raw_db.commit()
     assert [g["code"] for g in listing(other_c).get_json()["games"]] == [code]
+
+
+def test_friends_game_is_listed_for_creator_and_friends_only(client, raw_db):
+    app = client.application
+    host_c, host_id = user(app, raw_db, "host@example.com")
+    friend_c, friend_id = user(app, raw_db, "friend@example.com")
+    stranger_c, _ = user(app, raw_db, "stranger@example.com")
+    make_friends(raw_db, host_id, friend_id)
+    code = make_room(host_c, visibility="friends").get_json()["code"]
+    mine = listing(host_c).get_json()["games"]
+    assert [(g["code"], g["mine"], g["visibility"]) for g in mine] == [(code, True, "friends")]
+    theirs = listing(friend_c).get_json()["games"]
+    assert [(g["code"], g["mine"], g["hostIsFriend"]) for g in theirs] == [(code, False, True)]
+    assert listing(stranger_c).get_json()["games"] == []
+
+
+def test_friends_game_not_listed_when_started_or_blocked(client, raw_db):
+    app = client.application
+    host_c, host_id = user(app, raw_db, "host@example.com")
+    friend_c, friend_id = user(app, raw_db, "friend@example.com")
+    make_friends(raw_db, host_id, friend_id)
+    code = make_room(host_c, visibility="friends").get_json()["code"]
+    raw_db.execute("UPDATE rooms SET status = 'playing' WHERE code = ?", (code,))
+    raw_db.commit()
+    assert listing(friend_c).get_json()["games"] == []

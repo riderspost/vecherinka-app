@@ -267,6 +267,7 @@ export const onlineApi = {
   blocks: () => request("GET", "/api/blocks"),
   unblock: (id) => request("POST", `/api/blocks/${id}/remove`),
   blockPlayer: (code, token, playerId) => request("POST", `/api/rooms/${code}/players/${playerId}/block`, { token }),
+  unblockPlayer: (code, token, playerId) => request("POST", `/api/rooms/${code}/players/${playerId}/unblock`, { token }),
   // Жалобу принимает модерация (server/moderation.py): reason = abuse | content | spam | other
   reportPlayer: (code, token, playerId, reason, comment) =>
     request("POST", `/api/rooms/${code}/players/${playerId}/report`, { token, reason, comment }),

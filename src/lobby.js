@@ -5,6 +5,7 @@ import { renderTestLinks } from "./devTools.js";
 import { stepsBarHtml } from "./wizard.js";
 import { createShareBlock } from "./shareBlock.js";
 import { avatarWithBadge, openPlayerCard, openInviteSheet, friendCtx } from "./friendBadges.js";
+import { lobbySignature } from "./lobbySignature.js";
 import { ensureOnlineRules, onlineRulesAccepted } from "./onlineUi.js";
 
 // The lobby of a game where everyone plays on their own phone: invite (QR,
@@ -21,6 +22,12 @@ import { ensureOnlineRules, onlineRulesAccepted } from "./onlineUi.js";
 // has to live outside the redrawn buttons.
 let armedKick = { id: null, until: 0 };
 let rulesShownFor = null; // игра, для которой правила «Онлайн» уже показывали
+
+// Лобби перерисовывается на каждом опросе, а страница вокруг него пересобирается
+// целиком. Чтобы QR и аватарки не моргали (картинки грузились бы заново),
+// держим собранное лобби и его картинки между опросами.
+let cache = { code: null, sig: null, root: null, qr: null, qrUrl: null, avatars: new Map() };
+
 
 
 export function renderLobbyView(wrap, state, token, code, opts) {
@@ -41,7 +48,14 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     ensureOnlineRules();
   }
 
+  const sig = lobbySignature(state, code, opts);
+  if (cache.code !== code) cache = { code, sig: null, root: null, qr: null, qrUrl: null, avatars: new Map() };
   wrap.innerHTML = "";
+  if (cache.root && cache.sig === sig) {
+    // ничего не изменилось: возвращаем тот же самый DOM, картинки не перезагружаются
+    wrap.appendChild(cache.root);
+    return;
+  }
   const root = document.createElement("div");
   root.className = "wz wz-inline";
   root.innerHTML = `
@@ -58,6 +72,10 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       ${isDisplay ? `<p class="wz-note">Отсканируйте QR или откройте ${escapeHtml(shareUrl)}</p>` : ""}
     </div>
   `;
+  // тот же QR-код не запрашиваем заново
+  const qrImg = root.querySelector(".wz-qr");
+  if (cache.qr && cache.qrUrl === qrUrl) qrImg.replaceWith(cache.qr);
+  else { cache.qr = qrImg; cache.qrUrl = qrUrl; }
   wrap.appendChild(root);
 
   if (!isDisplay) {
@@ -108,6 +126,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
 
   const seats = document.createElement("div");
   seats.className = "wz-seats";
+  const newAvatars = new Map();
   players.forEach((p) => {
     const seat = document.createElement("div");
     seat.className = "wz-seat" + (p.online ? "" : " offline");
@@ -126,6 +145,12 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       <span class="players-dot ${p.online ? "on" : ""}" title="${p.online ? "в сети" : "не в сети"}"></span>
       ${tag ? `<span class="wz-seat-tag${isMe ? " me" : ""}">${tag}</span>` : ""}
     `;
+    // аватарку, которая не менялась, берём прежнюю (фото не моргают)
+    const avKey = [p.id, p.avatarType, p.avatarValue, p.relation].join("|");
+    const avHost = seat.querySelector(".wz-seat-avatar");
+    const oldAv = cache.avatars.get(avKey);
+    if (oldAv) avHost.replaceChildren(...oldAv.childNodes);
+    newAvatars.set(avKey, avHost);
     // тап по игроку с аккаунтом или другу открывает карточку («＋ В друзья»)
     if (p.relation && p.relation !== "me") {
       seat.classList.add("fr-tappable");
@@ -169,6 +194,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   empty.innerHTML = `<span class="wz-seat-avatar">＋</span><span class="wz-seat-name">ждём игрока…</span>`;
   seats.appendChild(empty);
   root.appendChild(seats);
+  cache.avatars = newAvatars;
 
   if (!isDisplay) {
     const testLinks = renderTestLinks(roomPath);
@@ -202,4 +228,6 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       root.appendChild(waitMsg);
     }
   }
+  cache.root = root;
+  cache.sig = sig;
 }

@@ -47,6 +47,7 @@ def add_relations(db, items, rows, viewer, with_games=False):
     viewer_uid = viewer["user_id"] if viewer is not None else None
     friends = friend_ids(db, viewer_uid)
     asked = pending_request_targets(db, viewer_uid) if viewer_uid else set()
+    my_blocks = online.blocked_by(db, viewer_uid)
     played = online.games_played(db, [r["user_id"] for r in rows]) if with_games else {}
     for item, row in zip(items, rows):
         uid = row["user_id"]
@@ -60,6 +61,8 @@ def add_relations(db, items, rows, viewer, with_games=False):
             item["requested"] = uid in asked
         else:
             item["relation"] = "guest"
+        if uid and uid in my_blocks and item["relation"] != "me":
+            item["blocked"] = True  # виден только тому, кто заблокировал
         if with_games and uid:
             item["games"] = played.get(uid, 0)
     return items
@@ -95,6 +98,8 @@ def invitable(code):
                     WHERE gi.room_id = ? AND gi.to_user_id = u.id AND gi.status = 'pending') AS invited_at
            FROM friendships f JOIN users u ON u.id = f.friend_id
            WHERE f.user_id = ?
+             AND u.id NOT IN (SELECT blocked_id FROM user_blocks WHERE user_id = f.user_id
+                              UNION SELECT user_id FROM user_blocks WHERE blocked_id = f.user_id)
              AND u.id NOT IN (SELECT user_id FROM players
                                WHERE room_id = ? AND user_id IS NOT NULL AND left_at IS NULL)""",
         (room["id"], player["user_id"], room["id"]),
@@ -135,6 +140,8 @@ def invite(code):
         ).fetchone()
         if not ok or not is_online(ok["last_seen_at"], now):
             continue  # звать можно только друзей и только тех, кто сейчас в сети
+        if online.is_blocked_pair(db, player["user_id"], uid):
+            continue  # блок: приглашения не доходят в обе стороны
         if not online.accepts_invites(db, uid):
             continue  # человек в «Приватности» закрыл приглашения
         inside = db.execute(
@@ -194,6 +201,9 @@ def my_invites():
            WHERE gi.to_user_id = ? AND gi.status = 'pending' AND gi.created_at >= ? AND r.status = 'lobby'
              AND NOT EXISTS (SELECT 1 FROM players p
                               WHERE p.room_id = r.id AND p.user_id = gi.to_user_id AND p.left_at IS NULL)
+             AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                              WHERE (b.user_id = gi.to_user_id AND b.blocked_id = gi.from_user_id)
+                                 OR (b.user_id = gi.from_user_id AND b.blocked_id = gi.to_user_id))
            ORDER BY gi.created_at DESC LIMIT 5""",
         (uid, now - INVITE_TTL_SECONDS),
     ).fetchall()
