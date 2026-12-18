@@ -1,10 +1,12 @@
 import { authApi } from "../api.js";
 import { navigate } from "../router.js";
 import { mountWizardFrame } from "../wizard.js";
+import { claimPendingInvite } from "../friendInvite.js";
 
 const RESEND_COOLDOWN_MS = 20000;
 
 async function navigateAfterAuth() {
+  await claimPendingInvite(); // регистрация по ссылке друга: создаст запрос в друзья
   try {
     const session = await authApi.session();
     if (session.authenticated && !session.profileComplete) {
@@ -125,7 +127,7 @@ export function renderAccountPage(container) {
   function showEntry(mode) {
     const body = frame(mode === "login" ? "Вход" : "Регистрация");
     body.appendChild(
-      intro("🎉", "Играйте под своим именем", "Аккаунт запоминает имя и аватар, хранит ваши открытые комнаты и даёт предлагать свои фанты.")
+      intro("🎉", "Играйте под своим именем", "Аккаунт запоминает имя и аватар и даёт предлагать свои фанты.")
     );
 
     const seg = document.createElement("div");
@@ -194,6 +196,21 @@ export function renderAccountPage(container) {
     const msg = messageLine();
     const btn = submitButton("Зарегистрироваться");
 
+    const consent = document.createElement("label");
+    consent.className = "acc-consent";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    const consentText = document.createElement("span");
+    consentText.append("Согласен с ");
+    const termsLink = document.createElement("a");
+    termsLink.href = "/terms";
+    termsLink.target = "_blank";
+    termsLink.rel = "noopener";
+    termsLink.textContent = "Правилами и условиями";
+    consentText.appendChild(termsLink);
+    consent.appendChild(box);
+    consent.appendChild(consentText);
+
     btn.addEventListener("click", async () => {
       const emailValue = email.value.trim();
       const password = pf.input.value;
@@ -204,6 +221,10 @@ export function renderAccountPage(container) {
       }
       if (password !== confirm) {
         msg.error("Пароли не совпадают");
+        return;
+      }
+      if (!box.checked) {
+        msg.error("Отметьте согласие с Правилами и условиями");
         return;
       }
       btn.disabled = true;
@@ -221,6 +242,7 @@ export function renderAccountPage(container) {
     body.appendChild(field("Почта", email));
     body.appendChild(pf.element);
     body.appendChild(pfConfirm.element);
+    body.appendChild(consent);
     body.appendChild(msg.element);
     body.appendChild(btn);
   }

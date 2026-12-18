@@ -1,4 +1,4 @@
-const CACHE_NAME = "vecherinka-shell-v1";
+const CACHE_NAME = "vecherinka-shell-v8";
 const SHELL_ASSETS = ["/", "/index.html", "/manifest.json", "/styles.css"];
 
 self.addEventListener("install", (event) => {
@@ -36,5 +36,40 @@ self.addEventListener("fetch", (event) => {
         return response;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+// Пуш-уведомления (запросы в друзья и т. п.): показываем сообщение и по тапу открываем нужный экран.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (e) {
+    data = {};
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "PLYNGER", {
+      body: data.body || "",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      tag: data.tag || undefined,
+      data: { url: data.url || "/" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
+          client.postMessage({ type: "plynger:navigate", url: target });
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target);
+    })
   );
 });

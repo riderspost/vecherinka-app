@@ -181,6 +181,9 @@ def test_two_player_game_works_end_to_end(client):
         assert get_state(client, code, tokens[imitator])["reverse"]["phase"] == "reveal"
         assert client.post(f"/api/reverse/rooms/{code}/next", json={"token": host_token}).status_code == 200
     state = get_state(client, code, host_token)
+    assert state["room"]["status"] == "playing"  # no round limit: a 3rd round has started
+    assert client.post(f"/api/reverse/rooms/{code}/end", json={"token": host_token}).status_code == 200
+    state = get_state(client, code, host_token)
     assert state["room"]["status"] == "finished"
     assert len(state["summary"]) == 2
 
@@ -426,7 +429,7 @@ def test_full_game_covers_every_pair_and_finishes(client):
     for round_number in range(1, 7):  # 3 players -> 3 * 2 rounds
         _, _, rv = round_roles(client, code, tokens)
         assert rv["roundNumber"] == round_number
-        assert rv["totalRounds"] == 6
+        assert rv["totalRounds"] is None  # endless
         speaker, imitator = finish_round(client, code, tokens, host_token)
         assert speaker != imitator
         pairs.append((speaker, imitator))
@@ -435,6 +438,8 @@ def test_full_game_covers_every_pair_and_finishes(client):
     # every ordered (speaker, imitator) pair exactly once
     assert len(set(pairs)) == 6
     assert set(pairs) == {(a, b) for a in tokens for b in tokens if a != b}
+    assert get_state(client, code, host_token)["room"]["status"] == "playing"
+    client.post(f"/api/reverse/rooms/{code}/end", json={"token": host_token})  # rounds are endless: the host ends the game
     state = get_state(client, code, host_token)
     assert state["room"]["status"] == "finished"
     assert len(state["summary"]) == 6
@@ -469,10 +474,12 @@ def test_host_can_skip_a_stuck_round(client):
     assert get_state(client, code, host_token)["reverse"]["roundNumber"] == 2
 
 
-def test_skipping_the_last_round_finishes_the_game(client):
+def test_host_ends_the_game_after_skipped_rounds(client):
     code, tokens, host_token = setup_game(client, players=3)
     for _ in range(6):
         client.post(f"/api/reverse/rooms/{code}/skip", json={"token": host_token})
+    assert get_state(client, code, host_token)["room"]["status"] == "playing"
+    client.post(f"/api/reverse/rooms/{code}/end", json={"token": host_token})  # rounds are endless: the host ends the game
     state = get_state(client, code, host_token)
     assert state["room"]["status"] == "finished"
     assert state["summary"] == []
@@ -508,6 +515,18 @@ def test_round_count_is_players_times_players_minus_one():
     assert [total_rounds_for(n) for n in (2, 3, 4, 5, 8)] == [2, 6, 12, 20, 56]
 
 
+def test_roles_keep_cycling_without_a_limit_and_stay_fair():
+    for n in (2, 3, 5):
+        order = [f"p{i}" for i in range(n)]
+        cycle = total_rounds_for(n)
+        rounds = [roles_for_round(order, r) for r in range(1, cycle * 3 + 1)]
+        assert all(speaker != imitator for speaker, imitator in rounds)
+        assert rounds[:cycle] == rounds[cycle : 2 * cycle] == rounds[2 * cycle :]
+        for lap_end in range(n, len(rounds) + 1, n):
+            spoke = [speaker for speaker, _ in rounds[:lap_end]]
+            assert all(spoke.count(p) == lap_end // n for p in order)
+
+
 def test_every_pair_meets_once_and_each_lap_is_fair():
     for n in (2, 3, 4, 5, 7):
         order = [f"p{i}" for i in range(n)]
@@ -530,12 +549,22 @@ def test_every_pair_meets_once_and_each_lap_is_fair():
 
 def test_four_player_game_plays_all_twelve_rounds(client, raw_db):
     code, tokens, host_token = setup_game(client, players=4)
-    assert get_state(client, code, host_token)["reverse"]["totalRounds"] == 12
+    assert get_state(client, code, host_token)["reverse"]["totalRounds"] is None
     for _ in range(12):
         assert client.post(f"/api/reverse/rooms/{code}/skip", json={"token": host_token}).status_code == 200
+    # past the 12th round the game keeps going: no limit, pairs start over
+    assert get_state(client, code, host_token)["room"]["status"] == "playing"
+    for _ in range(12):
+        assert client.post(f"/api/reverse/rooms/{code}/skip", json={"token": host_token}).status_code == 200
+    assert get_state(client, code, host_token)["room"]["status"] == "playing"
+    rows = raw_db.execute("SELECT * FROM reverse_rounds ORDER BY round_number").fetchall()
+    assert len(rows) == 25
+    pairs = [(r["speaker_id"], r["imitator_id"]) for r in rows]
+    assert len(set(pairs)) == 12
+    assert pairs[:12] == pairs[12:24]  # the second cycle repeats the first
+    # the host can still end the game
+    assert client.post(f"/api/reverse/rooms/{code}/end", json={"token": host_token}).status_code == 200
     assert get_state(client, code, host_token)["room"]["status"] == "finished"
-    pairs = {(r["speaker_id"], r["imitator_id"]) for r in raw_db.execute("SELECT * FROM reverse_rounds").fetchall()}
-    assert len(pairs) == 12
 
 
 def test_host_can_end_the_game_early(client):

@@ -4,8 +4,11 @@ import random
 import time
 import uuid
 
+from flask import jsonify
 from PIL import Image, ImageOps
 from werkzeug.utils import secure_filename
+
+from .history import record_room
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", os.path.join(BASE_DIR, "uploads"))
@@ -77,6 +80,31 @@ def resize_and_save_image(file_storage, dest_path, max_dimension, thumb_path=Non
                 f.write(raw)
 
 
+def save_fixed_size_webp(file_storage, dest_path, width, height, quality=85):
+    """Saves an uploaded picture as a WebP of exactly width x height.
+
+    The picture is expected to have the same proportions already (the app
+    cuts it to the frame the player chose). If it does not, the middle of it
+    is taken, so every card is the same shape. Raises ValueError when the
+    file is not a picture. Metadata (camera, place) is not kept.
+    """
+    raw = file_storage.read()
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img = ImageOps.exif_transpose(img)
+        img.load()
+    except Exception as e:
+        raise ValueError("Не удалось открыть картинку") from e
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA" if "transparency" in img.info or img.mode in ("LA", "P") else "RGB")
+    if img.mode == "RGBA":
+        flat = Image.new("RGB", img.size, (255, 255, 255))
+        flat.paste(img, mask=img.getchannel("A"))
+        img = flat
+    img = ImageOps.fit(img, (width, height), Image.LANCZOS, centering=(0.5, 0.5))
+    img.save(dest_path, "WEBP", quality=quality)
+
+
 class RoomError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
@@ -116,6 +144,7 @@ def delete_room_and_files(db, room):
     # state/photos rows), but the uploaded round-photo files themselves
     # live on disk and need cleaning up separately. Sentence-game rooms
     # have no photos, so that part is just a no-op for them.
+    record_room(db, room)  # итог игры остаётся в истории, даже если комната удалится
     filenames = []
     if room["game_type"] == "fanty":
         photo_rows = db.execute(
@@ -143,7 +172,7 @@ def delete_room_and_files(db, room):
             filenames.append(pending["recording_filename"])
     elif room["game_type"] == "reverse":
         audio_rows = db.execute(
-            "SELECT original_file, reversed_file, imitation_file, imitation_back_file "
+            "SELECT original_file, reversed_file, imitation_file, imitation_back_file, guess_file "
             "FROM reverse_rounds WHERE room_id = ?",
             (room["id"],),
         ).fetchall()
@@ -156,6 +185,11 @@ def delete_room_and_files(db, room):
         ).fetchall()
         for row in chunk_rows:
             filenames.extend(name for name in row if name)
+
+    elif room["game_type"] == "mirage":
+        row = db.execute("SELECT clue_audio FROM mirage_state WHERE room_id = ?", (room["id"],)).fetchone()
+        if row and row["clue_audio"]:
+            filenames.append(row["clue_audio"])
 
     db.execute("DELETE FROM rooms WHERE id = ?", (room["id"],))
     db.commit()
@@ -174,6 +208,64 @@ def get_player_or_404(db, room_id, token):
     return db.execute(
         "SELECT * FROM players WHERE room_id = ? AND token = ? AND left_at IS NULL", (room_id, token)
     ).fetchone()
+
+
+def mark_left(db, player_id, reason, in_game):
+    """A player is gone: 'left' (their own choice) or 'kicked' (the host). Nothing is
+    deleted — their name and points stay for the results."""
+    db.execute(
+        "UPDATE players SET left_at = datetime('now'), left_reason = ?, left_in_game = ? WHERE id = ?",
+        (reason, int(bool(in_game)), player_id),
+    )
+    db.execute("UPDATE seat_claims SET status = 'denied' WHERE player_id = ? AND status = 'pending'", (player_id,))
+    db.commit()
+
+
+GONE_TEXT = {
+    "kicked": "Хост убрал вас из игры. Вернуться в эту игру нельзя.",
+    "left": "Вы вышли из этой игры. Вернуться в неё нельзя.",
+}
+
+
+def gone_response(db, room_id, token):
+    """For a request with a token of a player who is gone: (json, 403) saying whether the
+    host removed them or they left themselves, so the phone can show the right screen.
+    None when the token belongs to nobody."""
+    if not token:
+        return None
+    row = db.execute(
+        "SELECT left_reason FROM players WHERE room_id = ? AND token = ? AND left_at IS NOT NULL", (room_id, token)
+    ).fetchone()
+    if not row:
+        return None
+    reason = row["left_reason"] or "kicked"
+    return jsonify({"error": GONE_TEXT.get(reason, GONE_TEXT["kicked"]), "removed": reason}), 403
+
+
+def left_players(db, room_id):
+    """Players who went away during the game: still in the results, marked «вышел»."""
+    rows = db.execute(
+        "SELECT * FROM players WHERE room_id = ? AND is_display = 0 AND left_at IS NOT NULL AND left_in_game = 1 "
+        "ORDER BY joined_at",
+        (room_id,),
+    ).fetchall()
+    out = []
+    for r in rows:
+        item = player_public(r)
+        item["left"] = True
+        item["leftReason"] = r["left_reason"]
+        out.append(item)
+    return out
+
+
+def results_extras(db, room):
+    """What every game's state carries for the end of the game and for those who left."""
+    return {"endReason": room["end_reason"], "leftPlayers": left_players(db, room["id"])}
+
+
+def set_end_reason(db, room_id, reason):
+    db.execute("UPDATE rooms SET end_reason = ? WHERE id = ?", (reason, room_id))
+    db.commit()
 
 
 ONLINE_WINDOW_SECONDS = 40
@@ -268,7 +360,7 @@ def device_already_in_room(db, room_id, device_id):
         return False
     return (
         db.execute(
-            "SELECT 1 FROM players WHERE room_id = ? AND is_display = 0 AND device_id = ? LIMIT 1",
+            "SELECT 1 FROM players WHERE room_id = ? AND is_display = 0 AND left_at IS NULL AND device_id = ? LIMIT 1",
             (room_id, device_id),
         ).fetchone()
         is not None
@@ -285,24 +377,30 @@ def create_room_and_host(
     created_by_user_id=None,
     gender=None,
     device_id=None,
+    visibility="code",
 ):
     """Creates a room (in 'lobby' status) with the given host player. Returns (room_id, code, token, player_id)."""
     name = clean_str(name, MAX_NAME_LEN)
     if not name:
         raise RoomError("Введите имя")
     avatar_type, avatar_value = validate_avatar(avatar_type, avatar_value)
+    from . import online  # кто может зайти: по коду, друзья или открытая
+
+    visibility = online.normalize_visibility(visibility)
+    online.check_can_create(db, game_type, device_mode, created_by_user_id, visibility)
 
     for _ in range(10):
         code = gen_room_code()
         if not get_room_or_404(db, code):
             break
     else:
-        raise RoomError("Не удалось создать комнату, попробуйте ещё раз", 500)
+        raise RoomError("Не удалось создать игру, попробуйте ещё раз", 500)
 
     room_id = gen_id()
     db.execute(
-        "INSERT INTO rooms (id, code, status, game_type, device_mode, created_by_user_id) VALUES (?, ?, 'lobby', ?, ?, ?)",
-        (room_id, code, game_type, device_mode, created_by_user_id),
+        "INSERT INTO rooms (id, code, status, game_type, device_mode, created_by_user_id, visibility) "
+        "VALUES (?, ?, 'lobby', ?, ?, ?, ?)",
+        (room_id, code, game_type, device_mode, created_by_user_id, visibility),
     )
     if created_by_user_id:
         # A running tally, not a COUNT(*) over rooms — rooms themselves get

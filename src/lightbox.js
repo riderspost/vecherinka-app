@@ -73,7 +73,9 @@ export async function shareAllImages(sources) {
   }
 }
 
-export function openLightbox(sources, startIndex = 0) {
+// `action` (optional): { label, onClick(index), show(index) } adds a button under the picture,
+// e.g. "choose this card"; the viewer closes when it is pressed.
+export function openLightbox(sources, startIndex = 0, action = null) {
   const list = Array.isArray(sources) ? sources : [sources];
   let index = startIndex;
 
@@ -113,7 +115,9 @@ export function openLightbox(sources, startIndex = 0) {
   let nextBtn = null;
   let counter = null;
 
+  let actionBtn = null;
   function render() {
+    if (actionBtn) actionBtn.hidden = action.show ? !action.show(index) : false;
     img.classList.remove("loaded");
     spinner.classList.remove("hidden");
     img.src = list[index];
@@ -198,6 +202,19 @@ export function openLightbox(sources, startIndex = 0) {
   overlay.appendChild(spinner);
   overlay.appendChild(closeBtn);
   overlay.appendChild(shareBtn);
+  if (action) {
+    actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "lightbox-action";
+    actionBtn.textContent = action.label;
+    actionBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const i = index;
+      close();
+      action.onClick(i);
+    });
+    overlay.appendChild(actionBtn);
+  }
 
   if (list.length > 1) {
     prevBtn = document.createElement("button");

@@ -85,6 +85,8 @@ def register():
     email = normalize_email(data.get("email"))
     password = data.get("password") or ""
 
+    if not data.get("acceptTerms"):
+        return error("Нужно согласиться с Правилами и условиями")
     if not EMAIL_RE.match(email):
         return error("Введите корректный email")
     if len(password) < MIN_PASSWORD_LEN:
@@ -99,13 +101,17 @@ def register():
 
     if existing:
         # Брошенная незавершённая регистрация — обновляем пароль и шлём новый код.
-        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, existing["id"]))
+        db.execute(
+            "UPDATE users SET password_hash = ?, terms_accepted_at = datetime('now') WHERE id = ?",
+            (password_hash, existing["id"]),
+        )
         db.commit()
         user = existing
     else:
         user_id = str(uuid.uuid4())
         db.execute(
-            "INSERT INTO users (id, email, password_hash, email_verified) VALUES (?, ?, ?, 0)",
+            "INSERT INTO users (id, email, password_hash, email_verified, terms_accepted_at) "
+            "VALUES (?, ?, ?, 0, datetime('now'))",
             (user_id, email, password_hash),
         )
         db.commit()

@@ -6,6 +6,7 @@ _tmp_dir = tempfile.mkdtemp(prefix="vecherinka-test-")
 os.environ["DATABASE_PATH"] = os.path.join(_tmp_dir, "test.db")
 os.environ["UPLOAD_DIR"] = os.path.join(_tmp_dir, "uploads")
 os.environ["SECRET_KEY"] = "test-secret-key"
+os.environ["VAPID_KEY_FILE"] = os.path.join(_tmp_dir, "vapid.pem")
 os.environ["ADMIN_USERNAME"] = "test-admin"
 os.environ["ADMIN_PASSWORD"] = "test-admin-password"
 os.environ.pop("RESEND_API_KEY", None)
@@ -23,7 +24,7 @@ flask_app.config.update(TESTING=True)
 # fanty_truths and their category/location tables) is intentionally left
 # alone — it's inserted once at app import time and every test relies on it
 # being there.
-TRANSACTIONAL_TABLES = ["users", "rooms"]
+TRANSACTIONAL_TABLES = ["users", "rooms", "game_history", "reports"]
 
 
 @pytest.fixture()

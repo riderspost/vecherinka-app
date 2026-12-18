@@ -1,11 +1,17 @@
 import { navigate } from "../../router.js";
-import { api, authApi } from "../../api.js";
+import { authApi, coinsApi } from "../../api.js";
+import { mountActivePanel } from "../../activeGame.js";
+import { mountInviteBanner } from "../../inviteBanner.js";
 import { createAvatarElement } from "../../avatarPicker.js";
+import { openAccountSheet } from "../../accountSheet.js";
+import { mountFriendsWatch } from "../../friendsWatch.js";
+import { syncPush } from "../../pushClient.js";
 
 const TABS = [
   { id: "games", path: "/", icon: "🎮", label: "Игры" },
-  { id: "rooms", path: "/rooms", icon: "🚪", label: "Комнаты" },
-  { id: "ideas", path: "/ideas", icon: "💡", label: "Идеи" },
+  { id: "online", path: "/online", icon: "🌐", label: "Онлайн" },
+  { id: "friends", path: "/friends", icon: "👥", label: "Друзья" },
+  { id: "settings", path: "/settings", icon: "⚙️", label: "Настройки" },
 ];
 
 function link(path, className, child) {
@@ -23,31 +29,43 @@ function link(path, className, child) {
   return a;
 }
 
-function accountChip(session) {
-  // Only shows who you are. Name and avatar are changed in the settings behind the gear.
-  const chip = document.createElement("div");
-  chip.className = "hub-chip";
+export function coinWord(n) {
+  const last = n % 10;
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 14) return "монет";
+  if (last === 1) return "монета";
+  if (last >= 2 && last <= 4) return "монеты";
+  return "монет";
+}
+
+function accountButton(session, getBalance) {
+  // Аватар и имя в шапке: плашка нажимается и открывает шторку «Аккаунт».
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "hub-chip hub-chip-btn";
+  btn.setAttribute("aria-label", `Аккаунт: ${session.name || "профиль"}`);
   const av = document.createElement("span");
   av.className = "hub-chip-avatar";
   av.appendChild(createAvatarElement({ avatarType: session.avatarType, avatarValue: session.avatarValue, name: session.name }));
   const name = document.createElement("span");
   name.className = "hub-chip-name";
   name.textContent = session.name || "Профиль";
-  chip.appendChild(av);
-  chip.appendChild(name);
-  return chip;
+  btn.appendChild(av);
+  btn.appendChild(name);
+  btn.addEventListener("click", () => openAccountSheet(session, getBalance()));
+  return btn;
 }
 
 // The frame shared by the three home tabs: logo and account chip on top,
 // the tab's content in the middle, the tab bar at the bottom.
-// Returns { body, sessionPromise, roomsPromise, setRoomCount }.
+// Над нижним меню висит мини-панель активной игры (если игрок сейчас в игре).
+// Returns { body, sessionPromise }.
 export function mountHubShell(container, activeTab) {
   container.innerHTML = "";
   const sessionPromise = authApi.session().catch(() => ({ authenticated: false }));
 
-  // Open rooms are only known for a signed-in account (see /api/my-rooms).
-  const roomsPromise = sessionPromise.then((session) => (session.authenticated ? api.myRooms() : [])).catch(() => []);
-
+  let balanceNow = null;
+  let friendsBadge = null;
   const root = document.createElement("div");
   root.className = "hub";
 
@@ -56,27 +74,29 @@ export function mountHubShell(container, activeTab) {
   top.appendChild(link("/", "hub-logo", "PLYNGER"));
   const actions = document.createElement("div");
   actions.className = "hub-top-actions";
+  const coinsSlot = document.createElement("div");
+  actions.appendChild(coinsSlot);
   const accountSlot = document.createElement("div");
   actions.appendChild(accountSlot);
-  // account settings: name and avatar, install on the phone, contact, sign out
-  const gear = link("/profile", "hub-gear", "⚙️");
-  gear.setAttribute("aria-label", "Настройки");
-  actions.appendChild(gear);
   top.appendChild(actions);
 
   const scroll = document.createElement("div");
   scroll.className = "hub-scroll";
   const body = document.createElement("main");
   body.className = "hub-body";
+  const bannerSlot = document.createElement("div");
+  bannerSlot.className = "fr-banner-slot";
+  scroll.appendChild(bannerSlot);
   scroll.appendChild(body);
 
   const nav = document.createElement("nav");
   nav.className = "hub-tabs";
   nav.setAttribute("aria-label", "Разделы");
-  const badges = {};
   TABS.forEach((tab) => {
     const a = link(tab.path, "hub-tab");
-    if (tab.id === activeTab) a.setAttribute("aria-current", "page");
+    // «Идеи» и «Приватность» живут внутри «Настроек»: подсвечиваем их вкладку
+    const current = activeTab === "ideas" || activeTab === "privacy" ? "settings" : activeTab;
+    if (tab.id === current) a.setAttribute("aria-current", "page");
     const icon = document.createElement("span");
     icon.className = "hub-tab-icon";
     icon.textContent = tab.icon;
@@ -84,11 +104,13 @@ export function mountHubShell(container, activeTab) {
     label.textContent = tab.label;
     a.appendChild(icon);
     a.appendChild(label);
-    const badge = document.createElement("span");
-    badge.className = "hub-badge";
-    badge.hidden = true;
-    a.appendChild(badge);
-    badges[tab.id] = badge;
+    if (tab.id === "friends") {
+      friendsBadge = document.createElement("span");
+      friendsBadge.className = "hub-badge";
+      friendsBadge.hidden = true;
+      friendsBadge.setAttribute("aria-label", "Новые запросы в друзья");
+      a.appendChild(friendsBadge);
+    }
     nav.appendChild(a);
   });
 
@@ -96,31 +118,55 @@ export function mountHubShell(container, activeTab) {
   root.appendChild(scroll);
   root.appendChild(nav);
   container.appendChild(root);
+  mountActivePanel(root, nav);
 
   sessionPromise.then((session) => {
+    mountInviteBanner(root, nav, session);
     if (session.authenticated && !session.profileComplete) {
       navigate("/profile/edit");
       return;
     }
     accountSlot.innerHTML = "";
     if (session.authenticated) {
-      accountSlot.appendChild(accountChip(session));
+      accountSlot.appendChild(accountButton(session, () => balanceNow));
+      showCoins(session);
+      // запросы в друзья: цифра на вкладке и (на «Играх») плашка
+      mountFriendsWatch({ root, badge: friendsBadge, bannerSlot: activeTab === "games" ? bannerSlot : null });
+      syncPush();
     } else {
       accountSlot.appendChild(link("/account", "hub-login", "Войти"));
     }
   });
 
+  // Монеты в шапке; если с прошлого раза одобрили идеи, один раз показываем плашку «+N монет».
+  function showCoins() {
+    coinsApi
+      .balance()
+      .then((res) => {
+        const chip = link("/coins", "hub-coins");
+        chip.setAttribute("aria-label", "Мои монеты");
+        chip.innerHTML = `<span aria-hidden="true">🪙</span><b></b>`;
+        balanceNow = res.balance;
+        chip.querySelector("b").textContent = String(res.balance);
+        coinsSlot.innerHTML = "";
+        coinsSlot.appendChild(chip);
+        if (res.unseenCoins > 0) {
+          const toast = document.createElement("div");
+          toast.className = "coin-toast";
+          toast.setAttribute("role", "status");
+          toast.textContent = `🪙 +${res.unseenCoins} ${coinWord(res.unseenCoins)} за одобренные идеи`;
+          root.appendChild(toast);
+          setTimeout(() => toast.remove(), 6000);
+          coinsApi.markSeen().catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
   const shell = {
     body,
     sessionPromise,
-    roomsPromise,
-    // number of open rooms, shown on the "Комнаты" tab
-    setRoomCount(n) {
-      badges.rooms.textContent = String(n);
-      badges.rooms.hidden = !n;
-    },
   };
-  roomsPromise.then((rooms) => shell.setRoomCount(rooms.length));
   return shell;
 }
 

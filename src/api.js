@@ -30,6 +30,9 @@ async function request(method, path, body) {
 export const api = {
   createRoom: (payload) => request("POST", "/api/rooms", payload),
   joinRoom: (code, payload) => request("POST", `/api/rooms/${code}/join`, payload),
+  // «Активная игра»: сводка для участника и краткие данные о чужой игре по коду
+  summary: (code, token) => request("GET", `/api/rooms/${code}/summary?token=${encodeURIComponent(token)}`),
+  preview: (code) => request("GET", `/api/rooms/${code}/preview`),
   getTakenEmojis: (code) => request("GET", `/api/rooms/${code}/taken-emojis`),
   myRooms: () => request("GET", "/api/my-rooms"),
   resumeRoom: (code) => request("POST", `/api/rooms/${code}/resume`),
@@ -52,6 +55,9 @@ export const api = {
   },
   contact: (email, message) => request("POST", "/api/contact", { email, message }),
   discardRoom: (code, token) => request("POST", `/api/rooms/${code}/discard`, { token }),
+  // A player leaves the game for good (the host can't: the host ends the game)
+  leaveGame: (code, token) => request("POST", `/api/rooms/${code}/leave`, { token }),
+  endGame: (code, token) => request("POST", `/api/rooms/${code}/end`, { token }),
   // Taking a lost seat back (sentence and reverse games)
   getSeats: (code) => request("GET", `/api/rooms/${code}/seats`),
   createClaim: (code, playerId, deviceId) => request("POST", `/api/rooms/${code}/claims`, { playerId, deviceId }),
@@ -82,7 +88,7 @@ export function isSignedIn() {
 }
 
 export const authApi = {
-  register: (email, password) => request("POST", "/api/auth/register", { email, password }),
+  register: (email, password) => request("POST", "/api/auth/register", { email, password, acceptTerms: true }),
   login: async (email, password) => {
     const res = await request("POST", "/api/auth/login", { email, password });
     await authApi.session().catch(() => {});
@@ -108,6 +114,18 @@ export const authApi = {
   resendCode: (email) => request("POST", "/api/auth/resend-code", { email }),
   updateProfile: (name, avatarType, avatarValue) =>
     request("POST", "/api/auth/profile", { name, avatarType, avatarValue }),
+};
+
+// Монеты: баланс и история (только для вошедшего игрока)
+// История игр: мои завершённые игры по 20 штук, cursor — из прошлого ответа
+export const historyApi = {
+  list: (cursor) => request("GET", "/api/history" + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : "")),
+};
+
+export const coinsApi = {
+  balance: () => request("GET", "/api/coins/balance"),
+  history: () => request("GET", "/api/coins/history"),
+  markSeen: () => request("POST", "/api/coins/seen"),
 };
 
 export const fantyApi = {
@@ -167,6 +185,56 @@ function uploadAudio(code, token, kind, blob, index) {
   return request("POST", `/api/reverse/rooms/${code}/${kind}`, form);
 }
 
+export const mirageApi = {
+  createRoom: (payload) => request("POST", "/api/mirage/rooms", payload),
+  settings: (code, token, oneRoom) => request("POST", `/api/mirage/rooms/${code}/settings`, { token, oneRoom }),
+  start: (code, token) => request("POST", `/api/mirage/rooms/${code}/start`, { token }),
+  getState: (code, token) => request("GET", `/api/mirage/rooms/${code}/state?token=${encodeURIComponent(token)}`),
+  clue: (code, token, cardId, text) => request("POST", `/api/mirage/rooms/${code}/clue`, { token, cardId, text }),
+  uploadClue: (code, token, blob) => {
+    const form = new FormData();
+    form.append("token", token);
+    form.append("file", blob, "clue.wav");
+    return request("POST", `/api/mirage/rooms/${code}/upload-clue`, form);
+  },
+  clearClueAudio: (code, token) => request("POST", `/api/mirage/rooms/${code}/clear-clue-audio`, { token }),
+  place: (code, token, cardId) => request("POST", `/api/mirage/rooms/${code}/place`, { token, cardId }),
+  vote: (code, token, cardId) => request("POST", `/api/mirage/rooms/${code}/vote`, { token, cardId }),
+  showPoints: (code, token, roundNumber) => request("POST", `/api/mirage/rooms/${code}/show-points`, { token, roundNumber }),
+  advance: (code, token, roundNumber) => request("POST", `/api/mirage/rooms/${code}/advance`, { token, roundNumber }),
+  skip: (code, token) => request("POST", `/api/mirage/rooms/${code}/skip`, { token }),
+  end: (code, token) => request("POST", `/api/mirage/rooms/${code}/end`, { token }),
+  // a player's own picture for the deck: it waits for the admin's decision
+  submitCard: (blob) => {
+    const form = new FormData();
+    form.append("file", blob, "card.jpg");
+    form.append("confirmed", "1");
+    return request("POST", "/api/mirage/cards/submit", form);
+  },
+  myCards: () => request("GET", "/api/mirage/my-cards"),
+  withdrawCard: (id) => request("DELETE", `/api/mirage/my-cards/${id}`),
+};
+
+export const hatApi = {
+  createRoom: (payload) => request("POST", "/api/hat/rooms", payload),
+  start: (code, token) => request("POST", `/api/hat/rooms/${code}/start`, { token }),
+  getState: (code, token) => request("GET", `/api/hat/rooms/${code}/state?token=${encodeURIComponent(token)}`),
+  submitWords: (code, token, words) => request("POST", `/api/hat/rooms/${code}/words`, { token, words }),
+  advance: (code, token) => request("POST", `/api/hat/rooms/${code}/advance`, { token }),
+  startTurn: (code, token) => request("POST", `/api/hat/rooms/${code}/start-turn`, { token }),
+  guess: (code, token) => request("POST", `/api/hat/rooms/${code}/guess`, { token }),
+  skipWord: (code, token, violation) => request("POST", `/api/hat/rooms/${code}/skip-word`, { token, violation }),
+  badWord: (code, token) => request("POST", `/api/hat/rooms/${code}/bad-word`, { token }),
+  reviewWord: (code, token, wordId, verdict) => request("POST", `/api/hat/rooms/${code}/review-word`, { token, wordId, verdict }),
+  violation: (code, token) => request("POST", `/api/hat/rooms/${code}/violation`, { token }),
+  teamName: (code, token, name) => request("POST", `/api/hat/rooms/${code}/team-name`, { token, name }),
+  endTurn: (code, token) => request("POST", `/api/hat/rooms/${code}/end-turn`, { token }),
+  skipTurn: (code, token) => request("POST", `/api/hat/rooms/${code}/skip-turn`, { token }),
+  end: (code, token) => request("POST", `/api/hat/rooms/${code}/end`, { token }),
+  rebalance: (code, token, playerId, teamIdx) =>
+    request("POST", `/api/hat/rooms/${code}/rebalance`, { token, playerId, teamIdx }),
+};
+
 export const reverseApi = {
   createRoom: (payload) => request("POST", "/api/reverse/rooms", payload),
   start: (code, token) => request("POST", `/api/reverse/rooms/${code}/start`, { token }),
@@ -174,10 +242,56 @@ export const reverseApi = {
     request("GET", `/api/reverse/rooms/${code}/state?token=${encodeURIComponent(token)}`),
   uploadOriginal: (code, token, blob) => uploadAudio(code, token, "original", blob),
   uploadImitation: (code, token, blob, index) => uploadAudio(code, token, "imitation", blob, index),
+  uploadGuess: (code, token, blob) => uploadAudio(code, token, "guess", blob),
+  vote: (code, token, accept) => request("POST", `/api/reverse/rooms/${code}/vote`, { token, accept }),
   answer: (code, token, optionIndex) =>
     request("POST", `/api/reverse/rooms/${code}/answer`, { token, optionIndex }),
   reveal: (code, token) => request("POST", `/api/reverse/rooms/${code}/reveal`, { token }),
   next: (code, token) => request("POST", `/api/reverse/rooms/${code}/next`, { token }),
   skip: (code, token) => request("POST", `/api/reverse/rooms/${code}/skip`, { token }),
   end: (code, token) => request("POST", `/api/reverse/rooms/${code}/end`, { token }),
+};
+
+// Друзья внутри игры: значки, «＋ В друзья», приглашения друзей «в сети»
+export const friendsGameApi = {
+  befriend: (code, token, playerId) => request("POST", `/api/rooms/${code}/players/${playerId}/befriend`, { token }),
+  invitable: (code, token) => request("GET", `/api/rooms/${code}/invitable?token=${encodeURIComponent(token)}`),
+  invite: (code, token, userIds) => request("POST", `/api/rooms/${code}/invite`, { token, userIds }),
+  invites: () => request("GET", "/api/invites"),
+  dismiss: (id) => request("POST", `/api/invites/${id}/dismiss`),
+};
+
+// Онлайн: список открытых игр, блокировки, приватность, «Сыграть ещё раз»
+export const onlineApi = {
+  games: (game) => request("GET", `/api/online/games${game ? `?game=${encodeURIComponent(game)}` : ""}`),
+  blocks: () => request("GET", "/api/blocks"),
+  unblock: (id) => request("POST", `/api/blocks/${id}/remove`),
+  blockPlayer: (code, token, playerId) => request("POST", `/api/rooms/${code}/players/${playerId}/block`, { token }),
+  // Жалобу принимает модерация (server/moderation.py): reason = abuse | content | spam | other
+  reportPlayer: (code, token, playerId, reason, comment) =>
+    request("POST", `/api/rooms/${code}/players/${playerId}/report`, { token, reason, comment }),
+  privacy: () => request("GET", "/api/privacy"),
+  setPrivacy: (invitePolicy) => request("POST", "/api/privacy", { invitePolicy }),
+  rematch: (code, token) => request("POST", `/api/rooms/${code}/rematch`, { token }),
+};
+
+// Друзья: список, запросы, личная ссылка-приглашение в приложение
+export const friendsApi = {
+  list: () => request("GET", "/api/friends"),
+  summary: () => request("GET", "/api/friends/summary"),
+  invite: () => request("GET", "/api/friends/invite"),
+  inviteInfo: (code) => request("GET", `/api/friends/invite/${encodeURIComponent(code)}`),
+  claimInvite: (code) => request("POST", "/api/friends/invite-claim", { code }),
+  // { userId } (человек из игры) или { inviteCode } (по личной ссылке)
+  request: (payload) => request("POST", "/api/friends/requests", payload),
+  accept: (requestId) => request("POST", `/api/friends/requests/${requestId}/accept`),
+  dropRequest: (requestId) => request("DELETE", `/api/friends/requests/${requestId}`),
+  remove: (friendId) => request("DELETE", `/api/friends/${encodeURIComponent(friendId)}`),
+};
+
+// Web Push: ключ сервера и подписка этого устройства
+export const pushApi = {
+  key: () => request("GET", "/api/push/key"),
+  subscribe: (subscription) => request("POST", "/api/push/subscribe", subscription),
+  unsubscribe: (endpoint) => request("POST", "/api/push/unsubscribe", { endpoint }),
 };

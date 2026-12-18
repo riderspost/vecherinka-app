@@ -1,11 +1,13 @@
+import { visibilityPicker } from "../onlineUi.js";
 import { api, authApi } from "../api.js";
+import { confirmLeaveForCreate } from "../activeGame.js";
 import { saveSession, getDeviceId } from "../storage.js";
 import { navigate } from "../router.js";
 import { createAvatarPicker } from "../avatarPicker.js";
 import { mountWizardFrame } from "../wizard.js";
 import { escapeHtml } from "../utils.js";
 
-const TOTAL_STEPS = 3;
+const TOTAL_STEPS = 2;
 const SLIDES = [
   {
     emoji: "✍️",
@@ -33,7 +35,7 @@ export function renderHome(container) {
     const body = mountWizardFrame(container, {
       current: 1,
       total: TOTAL_STEPS,
-      title: "Как играем",
+      title: "Правила",
       onBack: () => navigate("/"),
     });
 
@@ -140,13 +142,15 @@ export function renderHome(container) {
     );
     avatarField.appendChild(picker.element);
 
+    // «Кто может зайти»: по коду, только друзья или открытая (из вкладки «Онлайн» открывается сразу «открытая»)
+    const vis = visibilityPicker({ authenticated, initial: new URLSearchParams(window.location.search).get("open") ? "open" : "code" });
     const errorEl = document.createElement("div");
     errorEl.className = "error-msg";
 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "wz-cta";
-    btn.textContent = "Создать комнату";
+    btn.textContent = "Создать игру";
     btn.addEventListener("click", async () => {
       const name = nameInput.value.trim();
       if (!name) {
@@ -162,7 +166,11 @@ export function renderHome(container) {
       errorEl.textContent = "";
       try {
         const avatar = picker.getValue();
-        const res = await api.createRoom({ name, ...avatar, deviceId: getDeviceId() });
+        if (!(await confirmLeaveForCreate("Панчер"))) {
+          btn.disabled = false;
+          return;
+        }
+        const res = await api.createRoom({ name, ...avatar, deviceId: getDeviceId(), visibility: vis.getValue() });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/r/${res.code}`);
       } catch (e) {
@@ -173,13 +181,14 @@ export function renderHome(container) {
 
     form.appendChild(nameLabel);
     form.appendChild(avatarField);
+    form.appendChild(vis.element);
     form.appendChild(errorEl);
     form.appendChild(btn);
 
     if (!authenticated) {
       const note = document.createElement("p");
       note.className = "wz-note";
-      note.innerHTML = `<a href="/account">Войдите в аккаунт</a>, и вернуться в комнату можно будет с любого телефона`;
+      note.innerHTML = `<a href="/account">Войдите в аккаунт</a>, и имя с аватаркой подставятся сами`;
       note.querySelector("a").addEventListener("click", (e) => {
         e.preventDefault();
         navigate("/account");

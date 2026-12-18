@@ -30,7 +30,7 @@ export function renderSeatClaim(body, { code, seats: initialSeats, onApproved, o
     body.innerHTML = "";
     const intro = document.createElement("div");
     intro.className = "wz-intro";
-    intro.innerHTML = `<h2>Вы уже играете в этой комнате?</h2><p>Нажмите своё имя: хост подтвердит, что это вы, и вы вернётесь в игру.</p>`;
+    intro.innerHTML = `<h2>Вы уже играете в этой игре?</h2><p>Нажмите своё имя: хост подтвердит, что это вы, и вы вернётесь в игру.</p>`;
     body.appendChild(intro);
     if (message) {
       const msg = document.createElement("p");
@@ -48,7 +48,7 @@ export function renderSeatClaim(body, { code, seats: initialSeats, onApproved, o
     if (!seats.length) {
       const empty = document.createElement("p");
       empty.className = "wz-note";
-      empty.textContent = "В комнате сейчас нет игроков.";
+      empty.textContent = "В игре пока никого нет.";
       body.appendChild(empty);
     }
 

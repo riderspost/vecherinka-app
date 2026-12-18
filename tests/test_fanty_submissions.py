@@ -5,7 +5,7 @@ ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 
 def register_and_verify(client, raw_db, email="submitter@example.com", password="supersecret1"):
-    client.post("/api/auth/register", json={"email": email, "password": password})
+    client.post("/api/auth/register", json={"email": email, "password": password, "acceptTerms": True})
     row = raw_db.execute("SELECT verification_code FROM users WHERE email = ?", (email,)).fetchone()
     client.post("/api/auth/verify-email", json={"email": email, "code": row["verification_code"]})
 

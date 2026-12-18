@@ -11,14 +11,14 @@ export function renderProfilePage(container) {
     current: 1,
     total: 0,
     title: "Имя и аватар",
-    onBack: () => navigate("/profile"),
+    onBack: () => navigate("/"),
   });
   const backBtn = container.querySelector(".wz-back");
   backBtn.hidden = true;
 
   const intro = document.createElement("p");
   intro.className = "wz-note wz-note-left";
-  intro.textContent = "Имя и аватар будут предложены при создании игры и при входе в комнату.";
+  intro.textContent = "Имя и аватар будут предложены при создании игры и при входе в игру.";
   body.appendChild(intro);
 
   const formHost = document.createElement("div");
@@ -86,7 +86,7 @@ export function renderProfilePage(container) {
       try {
         const avatar = picker.getValue();
         await authApi.updateProfile(name, avatar.avatarType, avatar.avatarValue);
-        navigate(isEditing ? "/profile" : "/");
+        navigate("/");
       } catch (e) {
         errorEl.textContent = e.message;
         btn.disabled = false;

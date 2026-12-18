@@ -3,8 +3,33 @@ import { isTestTab, sessionStore, testDeviceId } from "./devTools.js";
 
 const PREFIX = "vecherinka:";
 
+// Одна активная игра на игрока: какая из сохранённых на телефоне игр сейчас «его».
+// Хранится рядом с токенами, на устройстве. Запись: { code, finishedAt?, viewed? }.
+const ACTIVE_KEY = PREFIX + "active";
+
+export function getActive() {
+  try {
+    return JSON.parse(sessionStore().getItem(ACTIVE_KEY)) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function setActive(code, extra) {
+  const upper = code.toUpperCase();
+  const cur = getActive();
+  const base = cur && cur.code === upper ? cur : { code: upper };
+  sessionStore().setItem(ACTIVE_KEY, JSON.stringify({ ...base, ...(extra || {}) }));
+}
+
+export function clearActive() {
+  sessionStore().removeItem(ACTIVE_KEY);
+}
+
 export function saveSession(code, session) {
   sessionStore().setItem(PREFIX + code.toUpperCase(), JSON.stringify(session));
+  // вошли в игру или создали её: теперь она активная
+  setActive(code, { finishedAt: null, viewed: false });
 }
 
 export function loadSession(code) {
@@ -19,6 +44,8 @@ export function loadSession(code) {
 
 export function clearSession(code) {
   sessionStore().removeItem(PREFIX + code.toUpperCase());
+  const cur = getActive();
+  if (cur && cur.code === code.toUpperCase()) clearActive();
 }
 
 const DEVICE_ID_KEY = "vecherinka-device-id";

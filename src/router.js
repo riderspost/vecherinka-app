@@ -15,6 +15,15 @@ export function parseRoute(pathname) {
   if (parts[0] === "account") {
     return { name: "account" };
   }
+  if (parts[0] === "online") {
+    return { name: "online" };
+  }
+  if (parts[0] === "friends") {
+    return { name: "friends" };
+  }
+  if (parts[0] === "i" && parts[1]) {
+    return { name: "invite", code: parts[1].toLowerCase() };
+  }
   if (parts[0] === "ideas") {
     return { name: "ideas" };
   }
@@ -22,10 +31,31 @@ export function parseRoute(pathname) {
     return { name: "rooms" };
   }
   if (parts[0] === "profile") {
-    return { name: parts[1] === "edit" ? "profileEdit" : "profile" };
+    return { name: parts[1] === "edit" ? "profileEdit" : "settings" };
+  }
+  if (parts[0] === "settings") {
+    return { name: parts[1] === "privacy" ? "privacy" : "settings" };
+  }
+  if (parts[0] === "coins") {
+    return { name: "coins" };
+  }
+  if (parts[0] === "terms") {
+    return { name: "terms" };
   }
   if (parts[0] === "contact") {
     return { name: "contact" };
+  }
+  if (parts[0] === "mirage") {
+    if (parts[1] === "r" && parts[2]) {
+      return { name: "mirageRoom", code: parts[2].toUpperCase() };
+    }
+    return { name: "mirageHome" };
+  }
+  if (parts[0] === "hat") {
+    if (parts[1] === "r" && parts[2]) {
+      return { name: "hatRoom", code: parts[2].toUpperCase() };
+    }
+    return { name: "hatHome" };
   }
   if (parts[0] === "reverse") {
     if (parts[1] === "r" && parts[2]) {

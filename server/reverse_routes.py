@@ -4,10 +4,15 @@ from flask import Blueprint, request, jsonify, session
 
 from . import reverse_game as rg
 from .db import get_db
+from .history import record_room
+from . import online
+from .relations import add_relations
 from .rooms_common import (
     RoomError,
     get_room_or_404,
     get_player_or_404,
+    gone_response,
+    results_extras,
     player_public,
     players_with_presence,
     pending_claims,
@@ -34,19 +39,22 @@ def _auth(db, code, token):
     """Returns (room, player, error_response) — exactly one of the last two is set."""
     room = _room_or_404(db, code)
     if not room:
-        return None, None, error("Комната не найдена", 404)
+        return None, None, error("Игра не найдена", 404)
     player = get_player_or_404(db, room["id"], token)
     if not player:
-        return room, None, error("Игрок не найден", 404)
+        return room, None, gone_response(db, room["id"], token) or error("Игрок не найден", 404)
     return room, player, None
 
 
 @reverse_bp.route("/rooms", methods=["POST"])
 def create_room():
     data = request.get_json(silent=True) or {}
+    mode = data.get("mode") or rg.MODE_COMPUTER
+    if mode not in rg.MODES:
+        return error("Неизвестный режим игры")
     db = get_db()
     try:
-        _room_id, code, token, player_id = create_room_and_host(
+        room_id, code, token, player_id = create_room_and_host(
             db,
             "reverse",
             data.get("name"),
@@ -54,9 +62,11 @@ def create_room():
             data.get("avatarValue"),
             created_by_user_id=session.get("user_id"),
             device_id=data.get("deviceId"),
+            visibility=data.get("visibility"),
         )
     except RoomError as e:
         return error(e.message, e.status)
+    db.execute("UPDATE rooms SET reverse_mode = ? WHERE id = ?", (mode, room_id))
     db.commit()
     return jsonify({"code": code, "token": token, "playerId": player_id})
 
@@ -74,7 +84,7 @@ def start_game(code):
         return error("Игра уже началась")
     if len(rg.get_active_players(db, room["id"])) < rg.MIN_PLAYERS:
         return error(f"Нужно минимум {rg.MIN_PLAYERS} игрока(ов)")
-    if not rg.has_playable_blocks(db):
+    if room["reverse_mode"] != rg.MODE_OWN and not rg.has_playable_blocks(db):
         return error("В базе нет подходящих блоков фраз — их нужно добавить в админке")
     rg.start_game(db, room)
     return jsonify({"ok": True})
@@ -118,7 +128,9 @@ def _upload_chunk(code, kind, expected_phase, who_key, wrong_phase_msg, wrong_pl
     try:
         if kind == rg.KIND_ORIGINAL:
             phrase = db.execute("SELECT text FROM reverse_phrases WHERE id = ?", (rnd["phrase_id"],)).fetchone()
-            rg.store_original(db, rnd, data, rg.round_chunks(rnd, phrase["text"] if phrase else ""))
+            rg.store_original(
+                db, rnd, data, rg.round_chunks(rnd, phrase["text"] if phrase else ""), own=rg.is_own_round(db, rnd)
+            )
         else:
             rg.store_chunk(db, rnd, kind, _chunk_index(), data, _chunk_count(db, rnd))
     except rg.AudioError as e:
@@ -149,6 +161,57 @@ def upload_imitation(code):
         "Сейчас повторять запись не нужно",
         "Запись сейчас повторяет другой игрок",
     )
+
+
+@reverse_bp.route("/rooms/<code>/guess", methods=["POST"])
+def upload_guess(code):
+    """«Свои фразы»: the one who repeated the recording says what they think was said."""
+    db = get_db()
+    room, player, err = _auth(db, code, request.form.get("token"))
+    if err:
+        return err
+    rnd = rg.get_current_round(db, room["id"]) if room["status"] == "playing" else None
+    if not rnd or rnd["phase"] != rg.PHASE_RECORDING_GUESS:
+        return error("Сейчас отгадку записывать не нужно")
+    if rnd["imitator_id"] != player["id"]:
+        return error("Отгадку сейчас записывает другой игрок")
+    data, err = _read_upload()
+    if err:
+        return err
+    try:
+        rg.store_guess(db, rnd, data)
+    except rg.AudioError as e:
+        db.rollback()
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@reverse_bp.route("/rooms/<code>/vote", methods=["POST"])
+def submit_vote(code):
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    room, player, err = _auth(db, code, data.get("token"))
+    if err:
+        return err
+    rnd = rg.get_current_round(db, room["id"]) if room["status"] == "playing" else None
+    if not rnd or rnd["phase"] != rg.PHASE_VOTING:
+        return error("Сейчас не время голосовать")
+    if rnd["imitator_id"] == player["id"]:
+        return error("Отгадавший не голосует")
+    vote = data.get("accept")
+    if not isinstance(vote, bool):
+        return error("Выберите «Засчитать» или «Нет»")
+    if db.execute(
+        "SELECT 1 FROM reverse_votes WHERE round_id = ? AND player_id = ?", (rnd["id"], player["id"])
+    ).fetchone():
+        return error("Вы уже проголосовали")
+    db.execute(
+        "INSERT INTO reverse_votes (id, round_id, player_id, vote) VALUES (?, ?, ?, ?)",
+        (gen_id(), rnd["id"], player["id"], 1 if vote else 0),
+    )
+    db.commit()
+    rg.finish_voting_if_everyone_voted(db, rnd)
+    return jsonify({"ok": True})
 
 
 @reverse_bp.route("/rooms/<code>/answer", methods=["POST"])
@@ -193,6 +256,9 @@ def force_reveal(code):
     if not player["is_host"]:
         return error("Только хост может показать ответ")
     rnd = rg.get_current_round(db, room["id"]) if room["status"] == "playing" else None
+    if rnd and rnd["phase"] == rg.PHASE_VOTING:
+        rg.finish_voting(db, rnd)
+        return jsonify({"ok": True})
     if not rnd or rnd["phase"] != rg.PHASE_GUESSING:
         return error("Сейчас нечего показывать")
     rg.score_and_reveal(db, rnd)
@@ -217,7 +283,7 @@ def next_round(code):
 
 @reverse_bp.route("/rooms/<code>/end", methods=["POST"])
 def end_game(code):
-    """Host shortcut: with every pair playing, a game can run long — stop and show the results."""
+    """Host button: rounds are endless, so this is how a game ends — stop and show the results."""
     db = get_db()
     data = request.get_json(silent=True) or {}
     room, player, err = _auth(db, code, data.get("token"))
@@ -227,7 +293,9 @@ def end_game(code):
         return error("Только хост может завершить игру")
     if room["status"] != "playing":
         return error("Игра сейчас не идёт")
-    db.execute("UPDATE rooms SET status = 'finished' WHERE id = ?", (room["id"],))
+    db.execute("UPDATE rooms SET status = 'finished', end_reason = 'host' WHERE id = ?", (room["id"],))
+    db.commit()
+    record_room(db, room)
     db.commit()
     return jsonify({"ok": True})
 
@@ -261,7 +329,22 @@ def _build_summary(db, room):
         (room["id"], rg.PHASE_REVEAL),
     ).fetchall()
     result = []
+    own = room["reverse_mode"] == rg.MODE_OWN
     for r in rounds:
+        funny = _upload_url(r["imitation_back_file"])
+        if own:
+            accepted = bool(r["guess_accepted"])
+            guesser = players.get(r["imitator_id"])
+            result.append(
+                {
+                    "roundNumber": r["round_number"],
+                    "phrase": None,
+                    "speakerName": players[r["speaker_id"]]["name"] if r["speaker_id"] in players else "?",
+                    "correctNames": [guesser["name"]] if accepted and guesser else [],
+                    "funnyUrl": funny,
+                }
+            )
+            continue
         right = db.execute(
             "SELECT player_id FROM reverse_answers WHERE round_id = ? AND option_index = ?",
             (r["id"], r["correct_index"]),
@@ -272,6 +355,7 @@ def _build_summary(db, room):
                 "phrase": r["phrase_text"],
                 "speakerName": players[r["speaker_id"]]["name"] if r["speaker_id"] in players else "?",
                 "correctNames": [players[a["player_id"]]["name"] for a in right if a["player_id"] in players],
+                "funnyUrl": funny,
             }
         )
     return result
@@ -289,7 +373,7 @@ def _build_round_state(db, room, player, rnd):
     reverse = {
         "phase": phase,
         "roundNumber": rnd["round_number"],
-        "totalRounds": st["total_rounds"],
+        "totalRounds": st["total_rounds"] or None,  # None = endless
         "speakerId": rnd["speaker_id"],
         "imitatorId": rnd["imitator_id"],
         "isSpeaker": is_speaker,
@@ -297,13 +381,15 @@ def _build_round_state(db, room, player, rnd):
         "chunkCount": len(chunks),
         "originalDone": rnd["original_done"],
         "imitationDone": rnd["imitation_done"],
+        "mode": room["reverse_mode"],
     }
+    own = room["reverse_mode"] == rg.MODE_OWN
 
     # The phrase is only ever shown to the person who has to say it —
     # everyone else gets it at the reveal, never before.
-    if is_speaker or phase == rg.PHASE_REVEAL:
+    if not own and (is_speaker or phase == rg.PHASE_REVEAL):
         reverse["phrase"] = phrase["text"] if phrase else None
-    if is_speaker:
+    if is_speaker and not own:
         reverse["chunks"] = chunks
 
     if phase == rg.PHASE_RECORDING_IMITATION and is_imitator:
@@ -312,7 +398,29 @@ def _build_round_state(db, room, player, rnd):
         reverse["reversedUrl"] = _upload_url(rnd["reversed_file"])
         reverse["portions"] = rg.portion_urls(db, rnd)
 
-    if phase in (rg.PHASE_GUESSING, rg.PHASE_REVEAL):
+    if own and phase == rg.PHASE_RECORDING_GUESS and is_imitator:
+        # what the guesser works from: their own repeat, turned back
+        reverse["listenUrl"] = _upload_url(rnd["imitation_back_file"])
+
+    if own and phase in (rg.PHASE_VOTING, rg.PHASE_REVEAL):
+        voters = rg.voters_for_round(db, rnd)
+        votes = db.execute("SELECT * FROM reverse_votes WHERE round_id = ?", (rnd["id"],)).fetchall()
+        present = {v["id"] for v in voters}
+        mine = next((v for v in votes if v["player_id"] == player["id"]), None)
+        reverse["votedCount"] = sum(1 for v in votes if v["player_id"] in present)
+        reverse["voterCount"] = len(voters)
+        reverse["myVote"] = None if mine is None else bool(mine["vote"])
+        reverse["guessAudioUrl"] = _upload_url(rnd["guess_file"])
+        # the recordings are for everyone but the one being judged, until the answer is shown
+        if not is_imitator or phase == rg.PHASE_REVEAL:
+            reverse["originalUrl"] = _upload_url(rnd["original_file"])
+            reverse["funnyUrl"] = _upload_url(rnd["imitation_back_file"])
+        if phase == rg.PHASE_REVEAL:
+            yes, no = rg.vote_counts(db, rnd)
+            reverse["yesCount"] = yes
+            reverse["noCount"] = no
+            reverse["accepted"] = bool(rnd["guess_accepted"])
+    elif phase in (rg.PHASE_GUESSING, rg.PHASE_REVEAL):
         guessers = rg.guessers_for_round(db, rnd)
         answers = db.execute("SELECT * FROM reverse_answers WHERE round_id = ?", (rnd["id"],)).fetchall()
         mine = next((a for a in answers if a["player_id"] == player["id"]), None)
@@ -323,10 +431,11 @@ def _build_round_state(db, room, player, rnd):
         reverse["guesserCount"] = len(guessers)
         reverse["myAnswer"] = mine["option_index"] if mine else None
 
-    if phase == rg.PHASE_REVEAL:
+    if phase == rg.PHASE_REVEAL and not own:
         reverse["correctIndex"] = rnd["correct_index"]
         reverse["originalUrl"] = _upload_url(rnd["original_file"])
         reverse["imitationUrl"] = _upload_url(rnd["imitation_file"])
+        reverse["funnyUrl"] = _upload_url(rnd["imitation_back_file"])
         reverse["answers"] = [
             {"playerId": a["player_id"], "optionIndex": a["option_index"], "correct": a["option_index"] == rnd["correct_index"]}
             for a in answers
@@ -340,14 +449,23 @@ def _build_state(db, room, player):
     ).fetchall()
     active = [p for p in players if not p["is_display"]]
     state = {
-        "room": {"code": room["code"], "status": room["status"], "deviceMode": room["device_mode"]},
-        "players": players_with_presence(players),
+        "room": {
+            "code": room["code"],
+            "status": room["status"],
+            "deviceMode": room["device_mode"],
+            "reverseMode": room["reverse_mode"],
+            **online.room_extras(room),
+        },
+        "players": add_relations(
+            db, players_with_presence(players), players, player, with_games=room["visibility"] == "open"
+        ),
         "me": player_public(player),
         "canStart": room["status"] == "lobby" and len(active) >= rg.MIN_PLAYERS,
         "minPlayers": rg.MIN_PLAYERS,
     }
     if player["is_host"]:
         state["pendingClaims"] = pending_claims(db, room["id"])
+    state.update(results_extras(db, room))
     if room["status"] == "finished":
         state["summary"] = _build_summary(db, room)
     elif room["status"] == "playing":
