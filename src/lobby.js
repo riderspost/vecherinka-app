@@ -267,7 +267,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     } else {
       const waitMsg = document.createElement("p");
       waitMsg.className = "wz-note";
-      waitMsg.textContent = "Ждём, пока хост начнёт игру… 📱 Играем каждый со своего телефона.";
+      waitMsg.textContent = "Ждём, пока хост начнёт игру…";
       root.appendChild(waitMsg);
     }
   }
