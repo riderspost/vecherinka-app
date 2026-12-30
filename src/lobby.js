@@ -62,7 +62,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     ${showSteps && isHost && !isDisplay ? stepsBarHtml(stepsTotal, stepsTotal) : ""}
     <div class="wz-nav wz-nav-static">
       <b class="wz-title">${isDisplay ? "Присоединяйтесь" : isHost ? "Зовите друзей" : "Игра"}</b>
-      ${isDisplay ? "" : `<span class="on-pill" data-access="${isOpen ? "open" : isFriendsOnly ? "friends" : "code"}">${isOpen ? "🌍 для всех" : isFriendsOnly ? "👥 для друзей" : "🎟 по приглашению"}</span>`}
+      ${isDisplay ? "" : `<span class="on-pill" data-access="${isOpen ? "open" : isFriendsOnly ? "friends" : "code"}">${isOpen ? "🌍 открытая для всех" : isFriendsOnly ? "👥 открытая для друзей" : "🔒 закрытая игра"}</span>`}
       ${showSteps && isHost && !isDisplay ? `<span class="wz-count">шаг ${stepsTotal} из ${stepsTotal}</span>` : ""}
     </div>
     <div class="wz-invite">
@@ -96,7 +96,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     root.appendChild(createShareBlock({ url: shareUrl, text }));
     // Друзей в сети можно позвать только в игры на своих телефонах и только вошедшему в аккаунт.
     const meInList = state.players.find((x) => x.id === state.me.id);
-    if (meInList && meInList.hasAccount && state.room.deviceMode !== "local") {
+    if (meInList && meInList.hasAccount && state.room.deviceMode !== "local" && !state.room.together) {
       const callBtn = document.createElement("button");
       callBtn.type = "button";
       callBtn.className = "fr-call";
@@ -109,17 +109,25 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   // who is here, and how many more are needed
   const progress = document.createElement("div");
   progress.className = "wz-progress";
-  // The bar fills up to the minimum; there is no upper limit, so past it the
-  // bar stays full and the text says the game can start.
+  // Шкала идёт до предела игры (выбранного ведущим), белая отметка стоит на минимуме для старта.
+  const maxP = state.room.maxPlayers || 0;
   const enough = players.length >= needed;
-  const pct = Math.min(100, Math.round((players.length / needed) * 100));
+  const scale = Math.max(maxP, needed, players.length);
+  const pct = Math.min(100, Math.round((players.length / scale) * 100));
+  const minPct = Math.round((needed / scale) * 100);
+  const of = maxP ? ` из ${maxP}` : "";
   progress.className = "wz-progress" + (enough ? " ready" : "");
+  const lack = needed - players.length;
+  const free = maxP ? Math.max(0, maxP - players.length) : 0;
   progress.innerHTML = `
-    <div class="wz-bar"><i style="width:${pct}%"></i></div>
+    <b class="wz-progress-title">Игроков: ${players.length}${of}${enough ? " · можно начинать ✓" : ""}</b>
+    <div class="wz-bar-wrap"><div class="wz-bar"><i style="width:${pct}%"></i></div>${maxP ? `<span class="wz-bar-min" style="left:${minPct}%"></span>` : ""}</div>
     <small>${
       enough
-        ? `<b>Можно начинать.</b> Игроков: ${players.length}. Присоединиться могут и другие`
-        : `Игроков: ${players.length}. Для старта нужно минимум ${needed}`
+        ? free
+          ? `Можно ждать ещё: свободно мест ${free}`
+          : "Мест больше нет"
+        : `Нужно ещё ${lack}, чтобы начать (старт от ${needed})`
     }</small>
   `;
   root.appendChild(progress);
@@ -188,11 +196,14 @@ export function renderLobbyView(wrap, state, token, code, opts) {
     }
     seats.appendChild(seat);
   });
-  // one placeholder is enough: more players can always join
-  const empty = document.createElement("div");
-  empty.className = "wz-seat empty";
-  empty.innerHTML = `<span class="wz-seat-avatar">＋</span><span class="wz-seat-name">ждём игрока…</span>`;
-  seats.appendChild(empty);
+  // Пустые места до минимума нарисованы пунктиром; дальше одна строка «ещё до N».
+  const toMin = Math.max(0, needed - players.length);
+  for (let k = 0; k < Math.max(1, Math.min(toMin, 3)); k++) {
+    const empty = document.createElement("div");
+    empty.className = "wz-seat empty";
+    empty.innerHTML = `<span class="wz-seat-avatar">＋</span><span class="wz-seat-name">ждём игрока…</span>`;
+    seats.appendChild(empty);
+  }
   root.appendChild(seats);
   cache.avatars = newAvatars;
 

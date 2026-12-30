@@ -7,6 +7,6 @@ export function lobbySignature(state, code, opts) {
   return JSON.stringify([
     code, opts.roomPath, opts.gameTitle, opts.showSteps, opts.stepsTotal, opts.notes || [],
     state.me.id, state.me.isHost, state.me.isDisplay, state.minPlayers, state.canStart,
-    state.room.visibility, state.room.deviceMode, players,
+    state.room.visibility, state.room.deviceMode, state.room.maxPlayers, players,
   ]);
 }

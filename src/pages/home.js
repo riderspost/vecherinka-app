@@ -1,4 +1,4 @@
-import { createHowChoice, showHowWePlayStep, chosenVisibility } from "../howWePlay.js";
+import { createHowChoice, showHowWePlayStep, chosenVisibility, chosenMaxPlayers } from "../howWePlay.js";
 import { api, authApi } from "../api.js";
 import { confirmLeaveForCreate } from "../activeGame.js";
 import { saveSession, getDeviceId } from "../storage.js";
@@ -108,7 +108,7 @@ export function renderHome(container) {
       container,
       how,
       { current: 2, total: TOTAL_STEPS, onBack: showRulesStep },
-      { onNext: showWhoStep }
+      { gameId: "sentence", onNext: showWhoStep }
     );
   }
 
@@ -178,7 +178,7 @@ export function renderHome(container) {
           btn.disabled = false;
           return;
         }
-        const res = await api.createRoom({ name, ...avatar, deviceId: getDeviceId(), visibility: chosenVisibility(how) });
+        const res = await api.createRoom({ name, ...avatar, deviceId: getDeviceId(), visibility: chosenVisibility(how), together: how.together, maxPlayers: chosenMaxPlayers(how) });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/r/${res.code}`);
       } catch (e) {

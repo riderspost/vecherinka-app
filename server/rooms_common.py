@@ -378,6 +378,8 @@ def create_room_and_host(
     gender=None,
     device_id=None,
     visibility="code",
+    together=False,
+    max_players=None,
 ):
     """Creates a room (in 'lobby' status) with the given host player. Returns (room_id, code, token, player_id)."""
     name = clean_str(name, MAX_NAME_LEN)
@@ -387,6 +389,7 @@ def create_room_and_host(
     from . import online  # кто может зайти: по коду, друзья или открытая
 
     visibility = online.normalize_visibility(visibility)
+    max_players = online.normalize_max_players(game_type, visibility, max_players)
     online.check_can_create(db, game_type, device_mode, created_by_user_id, visibility)
 
     for _ in range(10):
@@ -398,9 +401,9 @@ def create_room_and_host(
 
     room_id = gen_id()
     db.execute(
-        "INSERT INTO rooms (id, code, status, game_type, device_mode, created_by_user_id, visibility) "
-        "VALUES (?, ?, 'lobby', ?, ?, ?, ?)",
-        (room_id, code, game_type, device_mode, created_by_user_id, visibility),
+        "INSERT INTO rooms (id, code, status, game_type, device_mode, created_by_user_id, visibility, together, max_players) "
+        "VALUES (?, ?, 'lobby', ?, ?, ?, ?, ?, ?)",
+        (room_id, code, game_type, device_mode, created_by_user_id, visibility, int(bool(together)), max_players),
     )
     if created_by_user_id:
         # A running tally, not a COUNT(*) over rooms — rooms themselves get

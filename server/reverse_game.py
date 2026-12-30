@@ -40,9 +40,15 @@ MODES = (MODE_COMPUTER, MODE_OWN)
 # В режиме «свои фразы» текста нет, поэтому запись режется по времени:
 # куски примерно по 2,5 секунды, а границы сдвигаются к ближайшей паузе.
 TARGET_PIECE_SECONDS = 2.5
-CUT_REACH_SECONDS = 0.6
+# Каждый кусок должен быть не короче 1,2 с, а самый длинный не больше чем в 1,4 раза
+# длиннее самого короткого. Чтобы запись дала хотя бы два таких куска, она должна
+# быть не короче 2 * 1,2 = 2,4 с.
+MIN_OWN_PIECE_SECONDS = 1.2
+MAX_OWN_PIECE_RATIO = 1.4
+MIN_OWN_ORIGINAL_SECONDS = 2 * MIN_OWN_PIECE_SECONDS
 OWN_SCORE_GUESSER = 2
 OWN_SCORE_SPEAKER = 1
+GAVE_UP_SCORE_SPEAKER = 1  # the guesser gave up, but the listeners found the riddle fair
 
 KIND_ORIGINAL = "original"
 KIND_IMITATION = "imitation"
@@ -74,7 +80,7 @@ def parse_wav(data):
     return rate, samples
 
 
-def read_wav(data, max_seconds=MAX_AUDIO_SECONDS):
+def read_wav(data, max_seconds=MAX_AUDIO_SECONDS, min_seconds=MIN_AUDIO_SECONDS):
     """Validates an uploaded clip and returns (rate, samples)."""
     if len(data) > MAX_AUDIO_BYTES:
         raise AudioError("Запись слишком большая")
@@ -82,7 +88,12 @@ def read_wav(data, max_seconds=MAX_AUDIO_SECONDS):
     if not (MIN_SAMPLE_RATE <= rate <= MAX_SAMPLE_RATE):
         raise AudioError("Неподдерживаемая частота записи")
     duration = len(samples) / float(rate)
-    if duration < MIN_AUDIO_SECONDS:
+    if duration < min_seconds:
+        if min_seconds > MIN_AUDIO_SECONDS:
+            raise AudioError(
+                f"Запись слишком короткая: нужно хотя бы {str(round(min_seconds, 1)).replace('.', ',')} с. "
+                "Скажи фразу подлиннее и запиши заново"
+            )
         raise AudioError("Запись слишком короткая")
     if duration > max_seconds:
         raise AudioError("Запись слишком длинная")
@@ -190,22 +201,90 @@ def own_piece_count(samples, rate):
     return max(2, int(round(seconds / TARGET_PIECE_SECONDS)))
 
 
+def _pause_candidates(samples, rate):
+    """Every pause in the take as (sample index of its middle, quietness 0..1; lower is quieter)."""
+    frame = max(1, rate // 100)  # 10 ms
+    frames = len(samples) // frame
+    if frames < 3:
+        return []
+    rms = []
+    for f in range(frames):
+        chunk = samples[f * frame : (f + 1) * frame]
+        rms.append((sum(v * v for v in chunk) / len(chunk)) ** 0.5)
+    env = []
+    for f in range(frames):
+        lo_f, hi_f = max(0, f - 2), min(frames, f + 3)
+        env.append(sum(rms[lo_f:hi_f]) / (hi_f - lo_f))
+    peak = max(env)
+    if peak <= 0:
+        return []
+    floor = min(env)
+    limit = floor + 0.2 * (peak - floor)
+    found = []
+    f = 0
+    while f < frames:
+        if env[f] > limit:
+            f += 1
+            continue
+        start = f
+        while f < frames and env[f] <= limit:
+            f += 1
+        if f - start >= 5:  # a pause is a stretch of quiet (50 ms+), not one frame
+            middle = (start + f - 1) // 2
+            found.append((middle * frame + frame // 2, min(env[start:f]) / peak))
+    return found
+
+
+def _best_cuts(samples, rate, parts):
+    """The quietest set of cuts that leaves every piece 1.2 s+ and keeps lengths within 1.4x.
+
+    Returns the list of cut sample indexes, or None if no pause set fits.
+    """
+    n = len(samples)
+    min_len = int(MIN_OWN_PIECE_SECONDS * rate)
+    candidates = [c for c in _pause_candidates(samples, rate) if min_len <= c[0] <= n - min_len]
+    if len(candidates) < parts - 1:
+        return None
+    best = [None, None]  # [score, cuts]
+
+    def walk(start, chosen, score):
+        if len(chosen) == parts - 1:
+            bounds = [0] + [c[0] for c in chosen] + [n]
+            lengths = [b - a for a, b in zip(bounds, bounds[1:])]
+            if min(lengths) < min_len or max(lengths) > MAX_OWN_PIECE_RATIO * min(lengths):
+                return
+            if best[0] is None or score < best[0]:
+                best[0], best[1] = score, [c[0] for c in chosen]
+            return
+        previous = chosen[-1][0] if chosen else 0
+        for i in range(start, len(candidates)):
+            cand = candidates[i]
+            if cand[0] - previous < min_len:
+                continue
+            walk(i + 1, chosen + [cand], score + cand[1])
+
+    walk(0, [], 0.0)
+    return best[1]
+
+
 def cut_by_length(samples, rate):
-    """Cuts a recording into pieces of 2-3 seconds, each cut moved to the nearest pause.
+    """Cuts a recording into pieces of 2-3 seconds, moving the cuts into pauses.
+
+    Looks at all the pauses in the take and keeps only the cuts where every
+    piece is at least 1.2 s and the longest piece is at most 1.4x the shortest;
+    of those it takes the quietest pauses. With no such cuts (no pauses, or
+    pauses in the wrong places) the take is simply cut into equal parts.
 
     Returns the list of piece sample lists in playing order; gluing them
     gives back exactly the original take.
     """
+    n = len(samples)
     parts = own_piece_count(samples, rate)
-    cuts = []
-    for k in range(1, parts):
-        cuts.append(find_cut(samples, rate, k / float(parts), reach_seconds=CUT_REACH_SECONDS))
-    bounds = [0]
-    for c in sorted(cuts):
-        if c > bounds[-1] and c < len(samples):
-            bounds.append(c)
-    bounds.append(len(samples))
-    return [samples[a:b] for a, b in zip(bounds, bounds[1:])]
+    cuts = _best_cuts(samples, rate, parts)
+    if cuts is None:
+        cuts = [n * k // parts for k in range(1, parts)]
+    bounds = [0] + sorted(cuts) + [n]
+    return [samples[a:b] for a, b in zip(bounds, bounds[1:]) if b > a]
 
 
 # --- нарезка фразы ---
@@ -308,8 +387,15 @@ def _own_phrase_id(db):
 
 
 def voters_for_round(db, rnd):
-    """Everyone present except the one who guessed (they can't judge themselves)."""
-    return [p for p in get_active_players(db, rnd["room_id"]) if p["id"] != rnd["imitator_id"]]
+    """Everyone present except the one who guessed (they can't judge themselves).
+
+    When the guesser gave up, only the listeners vote on whether the riddle was
+    fair: the speaker is left out too, as their own riddle is the one judged.
+    """
+    skip = {rnd["imitator_id"]}
+    if rnd["gave_up"]:
+        skip.add(rnd["speaker_id"])
+    return [p for p in get_active_players(db, rnd["room_id"]) if p["id"] not in skip]
 
 
 def get_current_round(db, room_id):
@@ -471,7 +557,9 @@ def store_original(db, rnd, data, chunks, own=False):
     """
     if rnd["original_done"]:
         raise AudioError("Фраза уже записана")
-    rate, samples = read_wav(data, MAX_ORIGINAL_SECONDS)
+    rate, samples = read_wav(
+        data, MAX_ORIGINAL_SECONDS, min_seconds=MIN_OWN_ORIGINAL_SECONDS if own else MIN_AUDIO_SECONDS
+    )
     if own:
         pieces = cut_by_length(samples, rate)
         db.execute(
@@ -609,7 +697,28 @@ def vote_counts(db, rnd):
     return yes, len(rows) - yes
 
 
+def give_up(db, rnd):
+    """The guesser can't make it out: no points for them, the listeners judge the riddle.
+
+    With nobody left to listen (two players) there is nothing to vote on, so the
+    round goes straight to the reveal.
+    """
+    if rnd["phase"] != PHASE_RECORDING_GUESS:
+        raise AudioError("Сейчас сдаваться нельзя")
+    db.execute(
+        "UPDATE reverse_rounds SET gave_up = 1, phase = ? WHERE id = ?", (PHASE_VOTING, rnd["id"])
+    )
+    db.commit()
+    fresh = db.execute("SELECT * FROM reverse_rounds WHERE id = ?", (rnd["id"],)).fetchone()
+    finish_voting_if_everyone_voted(db, fresh)
+
+
 def finish_voting_if_everyone_voted(db, rnd):
+    """Closes the vote once every voter still in the room has voted.
+
+    There is no way to close it earlier: someone who stalls is removed by the
+    host, and then the vote closes by itself.
+    """
     if rnd["phase"] != PHASE_VOTING:
         return
     voters = {p["id"] for p in voters_for_round(db, rnd)}
@@ -617,19 +726,34 @@ def finish_voting_if_everyone_voted(db, rnd):
         r["player_id"]
         for r in db.execute("SELECT player_id FROM reverse_votes WHERE round_id = ?", (rnd["id"],)).fetchall()
     }
-    if voters and voters.issubset(voted):
+    if (voters or rnd["gave_up"]) and voters.issubset(voted):
         finish_voting(db, rnd)
+
+
+def _finish_gave_up(db, rnd):
+    """The guesser gave up: 1 point to the speaker if at least half of the listeners found the riddle fair."""
+    ok, hard = vote_counts(db, rnd)
+    total = ok + hard
+    fair = total > 0 and ok * 2 >= total
+    if fair:
+        db.execute("UPDATE players SET total_score = total_score + ? WHERE id = ?", (GAVE_UP_SCORE_SPEAKER, rnd["speaker_id"]))
+    db.execute(
+        "UPDATE reverse_rounds SET guess_accepted = ?, phase = ? WHERE id = ?",
+        (1 if fair else 0, PHASE_REVEAL, rnd["id"]),
+    )
+    db.commit()
 
 
 def finish_voting(db, rnd):
     """Counts the votes and hands out points, exactly once.
 
     The guess counts when half of those who voted, or more, are for it (a tie
-    counts as guessed). Nobody voting means nothing is counted. Whoever has not
-    voted by the time the host closes the vote is simply left out.
+    counts as guessed). Nobody voting means nothing is counted.
     """
     if rnd["phase"] != PHASE_VOTING:
         return
+    if rnd["gave_up"]:
+        return _finish_gave_up(db, rnd)
     yes, no = vote_counts(db, rnd)
     total = yes + no
     accepted = total > 0 and yes * 2 >= total

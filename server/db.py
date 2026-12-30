@@ -131,6 +131,8 @@ def init_db():
     _ensure_column(db, "rooms", "reverse_mode", "reverse_mode TEXT NOT NULL DEFAULT 'computer'")
     _ensure_column(db, "reverse_rounds", "guess_file", "guess_file TEXT")
     _ensure_column(db, "reverse_rounds", "guess_accepted", "guess_accepted INTEGER")
+    # «Не могу угадать»: отгадывающий сдался; тогда слушатели голосуют, была ли загадка нормальной
+    _ensure_column(db, "reverse_rounds", "gave_up", "gave_up INTEGER NOT NULL DEFAULT 0")
     _migrate_reverse_phrases_to_blocks(db)
     # a picture suggested by a player: who, when it was looked at, why it was refused, a small copy for lists
     _ensure_column(
@@ -153,6 +155,12 @@ def init_db():
     # Онлайн: кто может зайти в игру ('code' по коду, 'friends' друзья ведущего, 'open' открытая,
     # видна в списке), код игры-реванша и кто может звать человека в игру ('friends' или 'nobody').
     _ensure_column(db, "rooms", "visibility", "visibility TEXT NOT NULL DEFAULT 'code'")
+    # «сидим рядом»: все в одной комнате, друзей из приложения не зовём
+    _ensure_column(db, "rooms", "together", "together INTEGER NOT NULL DEFAULT 0")
+    # в новой игре «Сыграть ещё раз»: какой это игрок из прошлой игры
+    # лимит игроков, который выбрал ведущий открытой игры (NULL = предел игры)
+    _ensure_column(db, "rooms", "max_players", "max_players INTEGER")
+    _ensure_column(db, "players", "rematch_from", "rematch_from TEXT")
     _ensure_column(db, "rooms", "rematch_code", "rematch_code TEXT")
     _ensure_column(db, "users", "invite_policy", "invite_policy TEXT NOT NULL DEFAULT 'friends'")
     db.execute("CREATE INDEX IF NOT EXISTS idx_rooms_visibility ON rooms(visibility, status)")

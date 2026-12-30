@@ -63,6 +63,8 @@ def create_room():
             created_by_user_id=session.get("user_id"),
             device_id=data.get("deviceId"),
             visibility=data.get("visibility"),
+            together=bool(data.get("together")),
+            max_players=data.get("maxPlayers"),
         )
     except RoomError as e:
         return error(e.message, e.status)
@@ -186,6 +188,26 @@ def upload_guess(code):
     return jsonify({"ok": True})
 
 
+@reverse_bp.route("/rooms/<code>/giveup", methods=["POST"])
+def give_up(code):
+    """«Не могу угадать»: the one who repeated the recording gives up before saying a guess."""
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    room, player, err = _auth(db, code, data.get("token"))
+    if err:
+        return err
+    rnd = rg.get_current_round(db, room["id"]) if room["status"] == "playing" else None
+    if not rnd or rnd["phase"] != rg.PHASE_RECORDING_GUESS:
+        return error("Сейчас сдаваться не нужно")
+    if rnd["imitator_id"] != player["id"]:
+        return error("Сдаться может только тот, кто отгадывает")
+    try:
+        rg.give_up(db, rnd)
+    except rg.AudioError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
 @reverse_bp.route("/rooms/<code>/vote", methods=["POST"])
 def submit_vote(code):
     db = get_db()
@@ -198,9 +220,11 @@ def submit_vote(code):
         return error("Сейчас не время голосовать")
     if rnd["imitator_id"] == player["id"]:
         return error("Отгадавший не голосует")
+    if rnd["gave_up"] and rnd["speaker_id"] == player["id"]:
+        return error("Загадывающий не голосует за свою загадку")
     vote = data.get("accept")
     if not isinstance(vote, bool):
-        return error("Выберите «Засчитать» или «Нет»")
+        return error("Выберите один из вариантов")
     if db.execute(
         "SELECT 1 FROM reverse_votes WHERE round_id = ? AND player_id = ?", (rnd["id"], player["id"])
     ).fetchone():
@@ -247,7 +271,7 @@ def submit_answer(code):
 
 @reverse_bp.route("/rooms/<code>/reveal", methods=["POST"])
 def force_reveal(code):
-    """Host shortcut: stop waiting for stragglers and show the answer."""
+    """Host shortcut: stop waiting for stragglers and show the answer (guessing only; a vote cannot be cut short)."""
     db = get_db()
     data = request.get_json(silent=True) or {}
     room, player, err = _auth(db, code, data.get("token"))
@@ -257,8 +281,7 @@ def force_reveal(code):
         return error("Только хост может показать ответ")
     rnd = rg.get_current_round(db, room["id"]) if room["status"] == "playing" else None
     if rnd and rnd["phase"] == rg.PHASE_VOTING:
-        rg.finish_voting(db, rnd)
-        return jsonify({"ok": True})
+        return error("Голосование нельзя завершить досрочно: дождитесь всех или уберите зависшего игрока")
     if not rnd or rnd["phase"] != rg.PHASE_GUESSING:
         return error("Сейчас нечего показывать")
     rg.score_and_reveal(db, rnd)
@@ -361,6 +384,33 @@ def _build_summary(db, room):
     return result
 
 
+def _build_watch(db, room, rnd, is_speaker, is_imitator, own):
+    """What the others see while the guesser works, when everybody plays on their own phones.
+
+    Together at one table everyone watches the guesser live, so nothing is sent.
+    «Свои фразы»: the others only listen, so they get everything at once — the
+    original, the pieces as they are recorded, and the glued recording turned back.
+    «Компьютер»: the others still guess later, so no original: only the reversed
+    recording the guesser hears.
+    """
+    phase = rnd["phase"]
+    if room["together"] or is_imitator or phase not in (rg.PHASE_RECORDING_IMITATION, rg.PHASE_RECORDING_GUESS):
+        return None
+    if not own:
+        if is_speaker or phase != rg.PHASE_RECORDING_IMITATION:
+            return None
+        return {"reversedUrl": _upload_url(rnd["reversed_file"])}
+    rows = db.execute(
+        "SELECT file FROM reverse_chunks WHERE round_id = ? AND kind = ? ORDER BY idx",
+        (rnd["id"], rg.KIND_IMITATION),
+    ).fetchall()
+    return {
+        "originalUrl": _upload_url(rnd["original_file"]),
+        "pieces": [_upload_url(r["file"]) for r in rows],
+        "finalUrl": _upload_url(rnd["imitation_back_file"]) if phase == rg.PHASE_RECORDING_GUESS else None,
+    }
+
+
 def _build_round_state(db, room, player, rnd):
     phrase = db.execute("SELECT text FROM reverse_phrases WHERE id = ?", (rnd["phrase_id"],)).fetchone()
     options = json.loads(rnd["options_json"])
@@ -382,8 +432,12 @@ def _build_round_state(db, room, player, rnd):
         "originalDone": rnd["original_done"],
         "imitationDone": rnd["imitation_done"],
         "mode": room["reverse_mode"],
+        "gaveUp": bool(rnd["gave_up"]),
     }
     own = room["reverse_mode"] == rg.MODE_OWN
+    watch = _build_watch(db, room, rnd, is_speaker, is_imitator, own)
+    if watch:
+        reverse["watch"] = watch
 
     # The phrase is only ever shown to the person who has to say it —
     # everyone else gets it at the reveal, never before.
@@ -412,7 +466,8 @@ def _build_round_state(db, room, player, rnd):
         reverse["myVote"] = None if mine is None else bool(mine["vote"])
         reverse["guessAudioUrl"] = _upload_url(rnd["guess_file"])
         # the recordings are for everyone but the one being judged, until the answer is shown
-        if not is_imitator or phase == rg.PHASE_REVEAL:
+        # (someone who gave up may compare the original with their own recording right away)
+        if not is_imitator or phase == rg.PHASE_REVEAL or rnd["gave_up"]:
             reverse["originalUrl"] = _upload_url(rnd["original_file"])
             reverse["funnyUrl"] = _upload_url(rnd["imitation_back_file"])
         if phase == rg.PHASE_REVEAL:
@@ -455,6 +510,7 @@ def _build_state(db, room, player):
             "deviceMode": room["device_mode"],
             "reverseMode": room["reverse_mode"],
             **online.room_extras(room),
+            "rematch": online.rematch_info(db, room, player),
         },
         "players": add_relations(
             db, players_with_presence(players), players, player, with_games=room["visibility"] == "open"

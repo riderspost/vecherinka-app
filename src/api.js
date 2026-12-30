@@ -243,6 +243,7 @@ export const reverseApi = {
   uploadOriginal: (code, token, blob) => uploadAudio(code, token, "original", blob),
   uploadImitation: (code, token, blob, index) => uploadAudio(code, token, "imitation", blob, index),
   uploadGuess: (code, token, blob) => uploadAudio(code, token, "guess", blob),
+  giveUp: (code, token) => request("POST", `/api/reverse/rooms/${code}/giveup`, { token }),
   vote: (code, token, accept) => request("POST", `/api/reverse/rooms/${code}/vote`, { token, accept }),
   answer: (code, token, optionIndex) =>
     request("POST", `/api/reverse/rooms/${code}/answer`, { token, optionIndex }),

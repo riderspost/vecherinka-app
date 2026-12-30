@@ -76,6 +76,8 @@ def create_room():
             device_id=data.get("deviceId"),
             # «сидим рядом» (одна комната, один экран) бывает только по коду
             visibility=None if data.get("oneRoom") else data.get("visibility"),
+            together=bool(data.get("oneRoom")),
+            max_players=data.get("maxPlayers"),
         )
     except RoomError as e:
         return error(e.message, e.status)
@@ -290,6 +292,7 @@ def _build_state(db, room, player):
             "status": room["status"],
             "deviceMode": room["device_mode"],
             **online.room_extras(room),
+            "rematch": online.rematch_info(db, room, player),
         },
         "players": add_relations(
             db, players_with_presence(players), players, player, with_games=room["visibility"] == "open"

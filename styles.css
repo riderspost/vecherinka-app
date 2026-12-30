@@ -2602,6 +2602,24 @@ h2, h3 {
   transition: width 0.3s;
 }
 
+.wz-progress-title {
+  font-size: 14px;
+}
+
+.wz-bar-wrap {
+  position: relative;
+}
+
+.wz-bar-min {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  border-radius: 1px;
+}
+
 .wz-progress small {
   font-size: 12px;
   color: var(--hub-dim);
@@ -3570,6 +3588,10 @@ h2, h3 {
 
 .wz-progress.ready .wz-bar i {
   background: linear-gradient(90deg, #36d1dc, #5dffa7);
+}
+
+.wz-progress.ready .wz-progress-title {
+  color: #5dffa7;
 }
 
 .wz-progress.ready small {
@@ -5999,6 +6021,8 @@ h2, h3 {
 .rv-vote-yes.selected { border-color: #6fd48a; background: rgba(111, 212, 138, .22); }
 .rv-vote-no.selected { border-color: #ff8a8a; background: rgba(255, 138, 138, .18); }
 .rv-vote-yes, .rv-vote-no { flex: 1; }
+.rv-giveup { width: 100%; margin-top: 8px; }
+.rv-watch { margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
 .rv-sheet-overlay {
   position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center;
   padding: 16px; background: rgba(8, 4, 24, .6);
@@ -6814,3 +6838,60 @@ h2, h3 {
 .ib-text small { color: var(--text-dim, #b8a9d9); font-size: 12px; }
 .ib-go { border: 0; border-radius: 999px; padding: 8px 16px; background: #ff5da2; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
 .ib-x { border: 0; background: none; color: var(--text-dim, #b8a9d9); font-size: 16px; cursor: pointer; padding: 4px; }
+
+
+/* «Реверс»: анимационные отбивки между этапами раунда */
+.rv-il { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(21,17,46,.97); transition: opacity .4s; cursor: pointer; }
+.rv-il.out { opacity: 0; pointer-events: none; }
+.rv-il-body { display: flex; flex-direction: column; align-items: center; text-align: center; animation: rv-il-fade .5s; }
+@keyframes rv-il-fade { from { opacity: 0; transform: translateY(14px); } }
+.rv-il-title { font-size: 24px; font-weight: 800; color: #fff; margin-top: 18px; padding: 0 12px; text-shadow: 0 3px 16px rgba(255,93,162,.7); }
+.rv-il-sub { font-size: 14px; color: #c9bfe6; margin-top: 6px; padding: 0 14px; }
+.rv-il-count { font-size: 96px; font-weight: 900; color: #ff5da2; height: 110px; line-height: 110px; animation: rv-il-pop .7s ease-out; }
+@keyframes rv-il-pop { 0% { transform: scale(2.4); opacity: 0; } 30% { opacity: 1; } 100% { transform: scale(1); } }
+.rv-il-tape { width: 170px; height: 100px; border-radius: 12px; background: #2a2145; border: 3px solid #7a5cd6; position: relative; margin-top: 10px; }
+.rv-il-reel { position: absolute; top: 30px; width: 40px; height: 40px; border-radius: 50%; border: 5px dashed #ff5da2; }
+.rv-il-reel.l { left: 20px; } .rv-il-reel.r { right: 20px; }
+.rv-il-tape.spin .rv-il-reel { animation: rv-il-spin 1s linear infinite; }
+@keyframes rv-il-spin { to { transform: rotate(360deg); } }
+.rv-il-bars { display: flex; gap: 4px; align-items: center; height: 90px; }
+.rv-il-bars i { width: 8px; background: #ff5da2; border-radius: 4px; animation: rv-il-bar .8s ease-in-out infinite; }
+@keyframes rv-il-bar { 0%, 100% { height: 12px; } 50% { height: 80px; } }
+.rv-il-bars.flip { animation: rv-il-flipx 1.2s ease-in-out forwards; }
+@keyframes rv-il-flipx { to { transform: scaleX(-1); } }
+.rv-il-strips { width: 200px; position: relative; height: 40px; margin-bottom: 14px; }
+.rv-il-strips .sl { position: absolute; top: 0; height: 34px; border-radius: 6px; background: repeating-linear-gradient(90deg, #7a5cd6 0 4px, #5b44a8 4px 8px); }
+.rv-il-strips .s1 { left: 0; width: 70px; animation: rv-il-sa 2s ease-in-out forwards; }
+.rv-il-strips .s2 { left: 66px; width: 74px; animation: rv-il-sb 2s ease-in-out forwards; }
+.rv-il-strips .s3 { left: 136px; width: 64px; animation: rv-il-sc 2s ease-in-out forwards; }
+@keyframes rv-il-sa { 0% { transform: translateX(-80px); opacity: 0; } 40% { opacity: 1; } 70%, 100% { transform: none; } }
+@keyframes rv-il-sb { 0% { transform: translateY(-70px); opacity: 0; } 40% { opacity: 1; } 70%, 100% { transform: none; } }
+@keyframes rv-il-sc { 0% { transform: translateX(80px); opacity: 0; } 40% { opacity: 1; } 70%, 100% { transform: none; } }
+.rv-il-strips .tp { position: absolute; top: -4px; width: 18px; height: 42px; background: rgba(255,209,102,.85); border-radius: 3px; opacity: 0; animation: rv-il-tp 2s forwards; }
+.rv-il-strips .t1 { left: 58px; } .rv-il-strips .t2 { left: 128px; animation-delay: .15s; }
+@keyframes rv-il-tp { 0%, 70% { opacity: 0; transform: scaleY(0); } 100% { opacity: 1; transform: scaleY(1); } }
+.rv-il-stamp { border: 6px solid #7be0c3; color: #7be0c3; border-radius: 14px; padding: 6px 18px; font-size: 34px; font-weight: 900; transform: rotate(-10deg); animation: rv-il-st 1s ease-out; }
+.rv-il-stamp.bad { border-color: #ff6b6b; color: #ff6b6b; }
+@keyframes rv-il-st { 0% { transform: rotate(-10deg) scale(3); opacity: 0; } 60% { opacity: 1; } 100% { transform: rotate(-10deg) scale(1); } }
+@property --rv-p { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+.rv-il-ring { width: 130px; height: 130px; border-radius: 50%; background: conic-gradient(#7be0c3 var(--rv-p), #3a2f5c 0); display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 900; color: #fff; animation: rv-il-ring 1.6s ease-out forwards; position: relative; }
+.rv-il-ring span { background: #15112e; width: 100px; height: 100px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+@keyframes rv-il-ring { to { --rv-p: var(--target); } }
+.rv-il.calm * { animation: none !important; }
+.rv-il.calm .rv-il-ring { background: conic-gradient(#7be0c3 var(--target), #3a2f5c 0); }
+.rv-il.calm .rv-il-strips .tp { opacity: 1; transform: none; }
+
+
+/* «Реверс»: лента шагов раунда и карточка роли */
+.rv-steps { display: flex; flex-direction: column; gap: 6px; }
+.rv-steps-row { display: flex; gap: 4px; }
+.rv-steps-row i { flex: 1; height: 5px; border-radius: 3px; background: var(--hub-line); }
+.rv-steps-row i.done { background: linear-gradient(90deg, var(--hub-pink), var(--hub-orange)); }
+.rv-steps-row i.now { background: var(--hub-cyan); }
+.rv-steps-lab { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--hub-dim); }
+.rv-steps-lab b { color: var(--hub-cyan); font-weight: 600; }
+.rv-role { display: flex; align-items: center; gap: 10px; background: var(--hub-surface); border: 1px solid var(--hub-line); border-radius: 14px; padding: 10px 12px; }
+.rv-role .ic { font-size: 24px; }
+.rv-role b { display: block; font-size: 15px; }
+.rv-role span:not(.ic) { font-size: 12.5px; color: var(--hub-dim); }
+.rv-role.you { border-color: var(--hub-pink); background: linear-gradient(135deg, rgba(255,93,162,.18), rgba(138,92,255,.16)); }

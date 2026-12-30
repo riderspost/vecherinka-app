@@ -58,7 +58,7 @@ export function renderGamesTab(shell) {
         <span class="hub-tile-art" aria-hidden="true">${game.emoji}</span>
         <span class="hub-tile-title">${escapeHtml(game.title)}</span>
         <span class="hub-tile-desc">${escapeHtml(game.desc)}</span>
-        <span class="hub-tile-meta">от ${game.min} игроков</span>
+        <span class="hub-tile-meta">${game.max ? `${game.min}–${game.max}` : `от ${game.min}`} игроков</span>
         <span class="hub-ribbon">${game.modes.map((m) => `<span class="hub-ribbon-mode">${modeIconHtml(m)}${escapeHtml(modeLabel(m))}</span>`).join('<span class="hub-ribbon-sep">|</span>')}</span>
       `;
       tile.addEventListener("click", () => navigate(game.path));

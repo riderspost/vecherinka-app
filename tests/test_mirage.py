@@ -251,8 +251,10 @@ def test_nobody_guessed(client):
     after = scores(client, code, tokens[0])
     teller_id = state(client, code, teller)["me"]["id"]
     assert after[teller_id] == before[teller_id]
-    # every guesser gets 1, plus 1 for each vote on their own card
-    assert sum(after.values()) - sum(before.values()) >= 3
+    # no points for taking part: only 1 for each vote on your own card
+    wrong_votes = sum(len(c["voterIds"]) for c in st["result"]["cards"])
+    assert wrong_votes >= 1
+    assert sum(after.values()) - sum(before.values()) == wrong_votes
 
 
 def test_only_the_host_shows_the_points(client):
@@ -478,3 +480,40 @@ def test_a_game_needs_enough_cards(client, raw_db):
     finally:
         raw_db.execute("UPDATE mirage_cards SET status = 'active' WHERE source = 'test'")
         raw_db.commit()
+
+
+def _own_card(client, code, token):
+    return next(c["cardId"] for c in table_cards(client, code, token) if c["mine"])
+
+
+def test_nobody_guessed_mutual_votes_give_one_point_each(client):
+    """Two players voted for each other's cards and both missed: +1 each, not +2."""
+    code, tokens = started(client, players=3)
+    before = scores(client, code, tokens[0])
+    teller, others, _ = roles(client, code, tokens)
+    tell(client, code, teller)
+    place_all(client, code, others)
+    a, b = others
+    a_id, b_id = (state(client, code, t)["me"]["id"] for t in others)
+    assert vote_for(client, code, a, _own_card(client, code, b)).status_code == 200
+    assert vote_for(client, code, b, _own_card(client, code, a)).status_code == 200
+    assert state(client, code, tokens[0])["mirage"]["result"]["kind"] == "none"
+    after = scores(client, code, tokens[0])
+    assert after[a_id] - before[a_id] == 1
+    assert after[b_id] - before[b_id] == 1
+
+
+def test_nobody_guessed_player_without_votes_gets_nothing(client):
+    code, tokens = started(client, players=4)
+    before = scores(client, code, tokens[0])
+    teller, others, _ = roles(client, code, tokens)
+    tell(client, code, teller)
+    place_all(client, code, others)
+    a, b, c = others
+    ids = {t: state(client, code, t)["me"]["id"] for t in others}
+    assert vote_for(client, code, a, _own_card(client, code, b)).status_code == 200
+    assert vote_for(client, code, b, _own_card(client, code, a)).status_code == 200
+    assert vote_for(client, code, c, _own_card(client, code, a)).status_code == 200
+    after = scores(client, code, tokens[0])
+    gains = {t: after[i] - before[i] for t, i in ids.items()}
+    assert gains == {a: 2, b: 1, c: 0}

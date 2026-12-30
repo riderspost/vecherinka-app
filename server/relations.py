@@ -81,6 +81,11 @@ def _room_player_for_invite(db, code, token):
         return None, None, _error("В эту игру друзей позвать нельзя: она на одном телефоне", 400)
     if room["status"] != "lobby":
         return None, None, _error("Игра уже началась", 409)
+    cap = online.effective_max(room)
+    if cap and online.seated_count(db, room["id"]) >= cap:
+        return None, None, _error("В игре уже нет мест", 409)
+    if room["together"]:
+        return None, None, _error("Все сидят рядом: заходят по коду или QR", 400)
     return room, player, None
 
 

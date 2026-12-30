@@ -25,7 +25,7 @@ WIN_SCORE = 30
 CLUE_MAX_LEN = 60
 STORYTELLER_POINTS = 3
 GUESS_POINTS = 1  # a correct vote
-ALL_OR_NONE_POINTS = 1  # everybody (or nobody) guessed: each guesser gets this
+ALL_OR_NONE_POINTS = 1  # everybody guessed: each guesser gets this (nobody guessed: no points for taking part)
 VOTE_ON_YOUR_CARD_POINTS = 1
 
 PHASE_LOBBY = "lobby"
@@ -332,8 +332,9 @@ def _score_round(db, room):
             _add(gains, v["voter_id"], GUESS_POINTS, "угадал(а) карту")
     else:
         kind = "all" if guessers and len(correct) == guessers else "none"
-        for v in votes:
-            _add(gains, v["voter_id"], ALL_OR_NONE_POINTS, "все угадали" if kind == "all" else "никто не угадал")
+        if kind == "all":
+            for v in votes:
+                _add(gains, v["voter_id"], ALL_OR_NONE_POINTS, "все угадали")
     for v in votes:
         if v["card_id"] != target:
             _add(gains, owner_of[v["card_id"]], VOTE_ON_YOUR_CARD_POINTS, "голос за твою карту")

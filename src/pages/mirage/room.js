@@ -1,4 +1,4 @@
-import { rematchButton } from "../../onlineUi.js";
+import { rematchButton, followRematch } from "../../onlineUi.js";
 import { sameSig } from "../../renderGuard.js";
 import { api, authApi, mirageApi } from "../../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../../storage.js";
@@ -315,6 +315,7 @@ export function mountMirageRoomPage(container, code) {
     lastState = state;
     lastStatus = state.room.status;
     watchDepartures(state, code);
+    if (followRematch(state, code)) return;
     if (state.me.isHost) {
       syncClaimRequests({ code, token, claims: state.pendingClaims });
       refreshPlayersPanel();
@@ -360,6 +361,12 @@ export function mountMirageRoomPage(container, code) {
       vote: "Подвести итоги, не дожидаясь тех, кто не проголосовал?",
     };
     const extraItems = [];
+    if (m && m.oneRoom && !state.me.isDisplay) {
+      extraItems.push({
+        text: "📺 Ссылка для ТВ-экрана",
+        run: () => navigator.clipboard.writeText(`${window.location.origin}/mirage/r/${code}/display`).catch(() => {}),
+      });
+    }
     if (state.me.isHost && SKIP_TEXT[phase]) {
       extraItems.push({
         text: "⏭ Не ждать отставших",
@@ -1109,7 +1116,7 @@ export function mountMirageRoomPage(container, code) {
     const text = {
       partial: `Угадали ${right} из ${total}: загадывающему +3.`,
       all: "Угадали все: загадывающему очков нет, а каждому отгадавшему +1.",
-      none: "Никто не угадал: загадывающему очков нет, каждому проголосовавшему +1.",
+      none: "Никто не угадал: загадывающему очков нет, очки только за голоса за вашу карту.",
     }[r.kind];
     wrap.appendChild(p("tagline", text));
     if (state.me.isHost) {

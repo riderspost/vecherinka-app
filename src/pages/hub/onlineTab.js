@@ -20,20 +20,37 @@ function el(tag, className, text) {
   return node;
 }
 
+// Кружки: сколько игроков есть, сколько нужно для старта (контур) и сколько мест всего.
+// Пока минимум не набран, кружки оранжевые, потом зелёные.
+function seatsRow(g, min) {
+  const row = el("div", "on-seats");
+  const ready = g.players >= min;
+  if (ready) row.classList.add("ready");
+  const total = Math.max(g.maxPlayers || 8, g.players);
+  for (let i = 0; i < total; i++) {
+    const d = el("i", "");
+    if (i < g.players) d.classList.add("f");
+    if (i < min) d.classList.add("m");
+    row.appendChild(d);
+  }
+  const label = `${g.players} из ${total} · ${ready ? "можно начинать ✓" : `нужно ещё ${min - g.players}`}`;
+  row.appendChild(el("span", "on-seats-lbl", label));
+  row.setAttribute("aria-label", `${playersWord(g.players)}. ${label}`);
+  return row;
+}
+
 function gameCard(g) {
   const game = gameById(g.gameType);
   const card = el("div", "on-game");
-  const av = el("span", "on-game-av");
-  av.appendChild(createAvatarElement({ avatarType: g.hostAvatarType, avatarValue: g.hostAvatarValue, name: g.hostName }));
+  const tile = el("span", `on-tile t${game.tone}`, game.emoji);
+  tile.setAttribute("aria-hidden", "true");
   const text = el("div", "on-game-text");
-  text.appendChild(el("b", "", `${g.mine ? "Ваша игра" : `Игра ${g.hostName}`} · ${game.title}`));
-  const parts = [`ждёт ${waitText(g.waitingSeconds)}`];
-  if (g.mine) parts.unshift("это ваша игра");
-  else if (g.hostIsFriend) parts.push("ведёт друг");
-  else if (g.friendsInside) parts.push(g.friendsInside === 1 ? "друг внутри" : `друзей внутри: ${g.friendsInside}`);
+  text.appendChild(el("b", "", game.title));
+  const parts = [g.mine ? "ведёте вы" : `ведёт ${g.hostName}`, `ждёт ${waitText(g.waitingSeconds)}`];
+  if (!g.mine && g.hostIsFriend) parts[0] = `ведёт друг ${g.hostName}`;
+  else if (!g.mine && g.friendsInside) parts.push(g.friendsInside === 1 ? "друг внутри" : `друзей внутри: ${g.friendsInside}`);
   text.appendChild(el("small", "", parts.join(" · ")));
-  const count = el("span", "on-game-count", `${g.players}/${g.maxPlayers}`);
-  count.title = playersWord(g.players);
+  text.appendChild(seatsRow(g, game.min));
   const go = el("button", "on-go", g.mine ? "Вернуться" : "Войти");
   go.type = "button";
   go.addEventListener("click", async () => {
@@ -41,7 +58,7 @@ function gameCard(g) {
     // дальше работает обычный вход по ссылке: экран игры, выбор имени и предупреждение «уже есть активная игра»
     navigate(game.roomPath(g.code));
   });
-  card.append(av, text, count, go);
+  card.append(tile, text, go);
   return card;
 }
 

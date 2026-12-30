@@ -1,4 +1,4 @@
-import { createHowChoice, showHowWePlayStep, chosenVisibility } from "../../howWePlay.js";
+import { createHowChoice, showHowWePlayStep, chosenVisibility, chosenMaxPlayers } from "../../howWePlay.js";
 import { authApi, mirageApi } from "../../api.js";
 import { confirmLeaveForCreate } from "../../activeGame.js";
 import { saveSession, getDeviceId } from "../../storage.js";
@@ -191,6 +191,7 @@ export function renderMirageHome(container, notice) {
           ...picker.getValue(),
           oneRoom: how.together,
           visibility: chosenVisibility(how),
+          maxPlayers: chosenMaxPlayers(how),
           deviceId: getDeviceId(),
         });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
@@ -227,12 +228,9 @@ export function renderMirageHome(container, notice) {
     showHowWePlayStep(
       container,
       how,
-      { current: 2, total: TOTAL_STEPS, onBack: showRulesStep },
+      { current: 2, total: TOTAL_STEPS, onBack: () => showRulesStep() },
       {
-        hints: {
-          together: "Сидим рядом: говорим ассоциацию вслух, писать не нужно.",
-          apart: "Каждый у себя: пишем ассоциацию или записываем голосом.",
-        },
+        gameId: "mirage",
         onNext: showWhoStep,
       }
     );

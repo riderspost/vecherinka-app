@@ -12,6 +12,9 @@ export const MAX_RECORD_SECONDS = 12;
 // Pieces of a phrase are two words each, so one can be short — a single
 // quick word is still a valid piece.
 export const MAX_CHUNK_SECONDS = 6;
+// Фраза в режиме «свои фразы» режется минимум на 2 куска по 1,2 с.
+// Это же число проверяет сервер (MIN_OWN_ORIGINAL_SECONDS в reverse_game.py).
+export const MIN_OWN_PHRASE_SECONDS = 2.4;
 const MIN_RECORD_SECONDS = 0.4;
 const TARGET_RATE = 16000;
 // A recording that is kept as it was said (a rap, say) is not trimmed and

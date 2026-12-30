@@ -1,18 +1,55 @@
 // Общий шаг «Как играем» для игр на своих телефонах (Панчер, Реверс, Миражи).
 // Первый выбор: «Сидим рядом» / «На расстоянии». Для «На расстоянии» второй:
-// кто может зайти (по приглашению / для друзей / для всех).
+// кто может зайти (закрытая / открытая для друзей / открытая для всех).
 
 import { authApi } from "./api.js";
 import { mountWizardFrame } from "./wizard.js";
 import { navigate } from "./router.js";
 import { escapeHtml } from "./utils.js";
 import { ensureOnlineRules } from "./onlineUi.js";
+import { gameById } from "./games.js";
 import { ACCESS, defaultChoice, resolveVisibility, isLocked } from "./howWeLogic.js";
 
 export { resolveVisibility };
 
-const TOGETHER_HINT = "Сидим вместе. Играем в одной комнате, зайти можно по коду.";
-const APART_HINT = "Каждый у себя, телефон у каждого свой.";
+const TOGETHER_HINT = "Все игроки находятся в одной комнате.";
+const APART_HINT = "Игроки находятся удалённо.";
+
+// Бегунок: сколько игроков максимум в открытой игре (от минимума до предела игры).
+function limitSlider(choice, game) {
+  if (!choice.maxPlayers) choice.maxPlayers = game.max;
+  const box = document.createElement("div");
+  box.className = "hw-limit";
+  const label = document.createElement("div");
+  label.className = "hw-grp";
+  const range = document.createElement("input");
+  range.type = "range";
+  range.min = String(game.min);
+  range.max = String(game.max);
+  range.step = "1";
+  range.value = String(choice.maxPlayers);
+  range.setAttribute("aria-label", "Сколько игроков максимум");
+  const ticks = document.createElement("div");
+  ticks.className = "hw-limit-ticks";
+  const hint = document.createElement("p");
+  hint.className = "wz-note";
+  const mid = [];
+  const stepN = Math.max(1, Math.round((game.max - game.min) / 3));
+  for (let v = game.min; v <= game.max; v += stepN) mid.push(v);
+  if (mid[mid.length - 1] !== game.max) mid.push(game.max);
+  ticks.innerHTML = mid.map((v) => `<span>${v}</span>`).join("");
+  function draw() {
+    label.textContent = `Сколько игроков максимум: ${choice.maxPlayers}`;
+    hint.textContent = `Старт от ${game.min}. Когда наберётся ${choice.maxPlayers}, игра пропадёт из списка «Онлайн», а вход по коду закроется.`;
+  }
+  range.addEventListener("input", () => {
+    choice.maxPlayers = Number(range.value);
+    draw();
+  });
+  draw();
+  box.append(label, range, ticks, hint);
+  return box;
+}
 
 // choice: общий для игры объект { together, access, authenticated, ready }.
 // Создаётся один раз при входе в мастер, чтобы выбор пережил «назад».
@@ -39,6 +76,7 @@ export async function showHowWePlayStep(container, choice, frame, opts) {
     const fromOnline = Boolean(new URLSearchParams(window.location.search).get("open"));
     Object.assign(choice, defaultChoice({ fromOnline, authenticated }), { authenticated, ready: true, guestFromOnline: fromOnline && !authenticated });
   }
+  const game = opts.gameId ? gameById(opts.gameId) : null;
   const hints = { together: TOGETHER_HINT, apart: APART_HINT, ...(opts.hints || {}) };
 
   const seg = document.createElement("div");
@@ -80,7 +118,7 @@ export async function showHowWePlayStep(container, choice, frame, opts) {
     if (choice.guestFromOnline) {
       const w = document.createElement("p");
       w.className = "wz-note";
-      w.textContent = "Открытые игры и игры для друзей доступны после входа в аккаунт.";
+      w.textContent = "Открытые игры доступны после входа в аккаунт.";
       accessBox.appendChild(w);
     }
     ACCESS.forEach((o) => {
@@ -103,7 +141,7 @@ export async function showHowWePlayStep(container, choice, frame, opts) {
     if (!choice.authenticated) {
       const row = document.createElement("div");
       row.className = "hw-lockrow";
-      row.innerHTML = `<span>🔑 Игры для друзей и для всех — только для вошедших.</span>`;
+      row.innerHTML = `<span>🔑 Открытые игры — только для вошедших.</span>`;
       const login = document.createElement("button");
       login.type = "button";
       login.className = "hw-login";
@@ -111,11 +149,8 @@ export async function showHowWePlayStep(container, choice, frame, opts) {
       login.addEventListener("click", () => navigate("/account"));
       row.appendChild(login);
       accessBox.appendChild(row);
-    } else if (choice.access === "open") {
-      const n = document.createElement("p");
-      n.className = "wz-note";
-      n.textContent = "🛡 В открытой игре можно пожаловаться на игрока и заблокировать его. До 8 игроков. Свои картинки и голос недоступны.";
-      accessBox.appendChild(n);
+    } else if (choice.access !== "code" && game && game.max) {
+      accessBox.appendChild(limitSlider(choice, game));
     }
   }
   paint();
@@ -126,6 +161,12 @@ export async function showHowWePlayStep(container, choice, frame, opts) {
   btn.textContent = "Дальше";
   btn.addEventListener("click", () => opts.onNext());
   form.appendChild(btn);
+}
+
+// Лимит игроков для открытой игры (число) или null: в закрытой игре и «сидим рядом» его выбирать нельзя.
+export function chosenMaxPlayers(choice) {
+  if (resolveVisibility(choice) === "code") return null;
+  return choice.maxPlayers || null;
 }
 
 export function chosenVisibility(choice) {

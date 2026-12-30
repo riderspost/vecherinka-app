@@ -420,6 +420,12 @@ export function mountHatRoomPage(container, code) {
     const playing = state.room.status === "playing";
     const extraItems = [];
     const phase = hat && hat.phase;
+    if (state.room.together && !state.me.isDisplay) {
+      extraItems.push({
+        text: "📺 Ссылка для ТВ-экрана",
+        run: () => navigator.clipboard.writeText(`${window.location.origin}/hat/r/${code}/display`).catch(() => {}),
+      });
+    }
     if (state.me.isHost && playing && (phase === "turn_ready" || phase === "turn_running")) {
       extraItems.push({
         text: "⏭ Пропустить ход",

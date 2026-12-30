@@ -52,7 +52,7 @@ def test_open_game_in_every_remote_game(client, raw_db):
             MIRAGE: "/api/mirage/rooms/{c}/state",
         }[path].format(c=tok["code"])
         room = c.get(f"{state_url}?token={tok['token']}").get_json()["room"]
-        assert room["visibility"] == "open" and room["maxPlayers"] == 8
+        assert room["visibility"] == "open" and room["maxPlayers"] == {"/api/rooms": 16, REVERSE: 12, MIRAGE: 8}[path]
 
 
 def test_mirage_one_room_is_always_by_code(client, raw_db):
@@ -80,7 +80,7 @@ def test_list_shows_open_lobbies_only(client, raw_db):
     games = listing(viewer_c).get_json()
     assert [g["code"] for g in games["games"]] == [opened["code"]]
     g = games["games"][0]
-    assert g["gameType"] == "sentence" and g["players"] == 1 and g["maxPlayers"] == 8
+    assert g["gameType"] == "sentence" and g["players"] == 1 and g["maxPlayers"] == 16
     assert g["hostName"] == "Ведущий" and g["hostIsFriend"] is False
     assert "hostUserId" not in g and "userId" not in g
     assert games["counts"] == {"sentence": 1}
@@ -102,7 +102,7 @@ def test_list_hides_started_full_stale_and_own_games(client, raw_db):
     host_c, _ = user(app, raw_db, "host@example.com")
     viewer_c, _ = user(app, raw_db, "viewer@example.com")
     started = make_room(host_c).get_json()
-    full = make_room(host_c, emoji="🐼").get_json()
+    full = make_room(host_c, emoji="🐼", maxPlayers=8).get_json()
     stale = make_room(host_c, emoji="🐯").get_json()
     mine = make_room(viewer_c, emoji="🐸").get_json()
     raw_db.execute("UPDATE rooms SET status = 'answering' WHERE code = ?", (started["code"],))
@@ -144,7 +144,7 @@ def test_join_open_game_needs_account(client, raw_db):
 def test_join_open_game_and_capacity(client, raw_db):
     app = client.application
     host_c, _ = user(app, raw_db, "host@example.com")
-    code = make_room(host_c).get_json()["code"]
+    code = make_room(host_c, maxPlayers=8).get_json()["code"]
     emojis = ["🐼", "🐯", "🐸", "🐙", "🦄", "🐵", "🐧"]
     for i, e in enumerate(emojis):
         c, _ = user(app, raw_db, f"p{i}@example.com")
@@ -162,9 +162,9 @@ def test_friends_only_game(client, raw_db):
     make_friends(raw_db, host_id, friend_id)
     code = make_room(host_c, visibility="friends").get_json()["code"]
     assert join(friend_c, code, "Друг", "🐼")
+    assert listing(stranger_c).get_json()["games"] == []  # в списке игру видят только друзья
     r = stranger_c.post(f"/api/rooms/{code}/join", json={"name": "Чужой", "avatarType": "emoji", "avatarValue": "🐯"})
-    assert r.status_code == 403
-    assert listing(stranger_c).get_json()["games"] == []  # в список такие игры не попадают
+    assert r.status_code == 200  # а по ссылке ведущего заходит любой
 
 
 def test_code_games_stay_open_for_guests(client, raw_db):
@@ -350,29 +350,42 @@ def test_players_carry_games_played_in_open_games_only(client, raw_db):
 # ---- «Сыграть ещё раз» ----
 
 
-def test_rematch_makes_one_new_game_for_everybody(client, raw_db):
+def test_rematch_is_for_the_host_and_seats_everybody_at_once(client, raw_db):
+    import time
+
     app = client.application
     host_c, _ = user(app, raw_db, "host@example.com")
     other_c, _ = user(app, raw_db, "other@example.com")
+    gone_c, _ = user(app, raw_db, "gone@example.com")
     room = make_room(host_c, REVERSE).get_json()
     code = room["code"]
     other = join(other_c, code, "Другой", "🐼")
+    join(gone_c, code, "Ушедший", "🐸")
+    raw_db.execute("UPDATE players SET last_seen_at = ? WHERE name != 'Ушедший'", (time.time(),))
+    raw_db.execute("UPDATE players SET last_seen_at = ? WHERE name = 'Ушедший'", (time.time() - 600,))
+    raw_db.commit()
 
     r = host_c.post(f"/api/rooms/{code}/rematch", json={"token": room["token"]})
     assert r.status_code == 409  # пока игра идёт, повторять нечего
 
     raw_db.execute("UPDATE rooms SET status = 'finished' WHERE code = ?", (code,))
     raw_db.commit()
-    first = other_c.post(f"/api/rooms/{code}/rematch", json={"token": other["token"]}).get_json()
-    again = host_c.post(f"/api/rooms/{code}/rematch", json={"token": room["token"]}).get_json()
-    assert first["code"] == again["code"] != code
+    # не ведущему нельзя
+    assert other_c.post(f"/api/rooms/{code}/rematch", json={"token": other["token"]}).status_code == 403
+    first = host_c.post(f"/api/rooms/{code}/rematch", json={"token": room["token"]}).get_json()
+    assert first["code"] != code
     new = raw_db.execute("SELECT * FROM rooms WHERE code = ?", (first["code"],)).fetchone()
     assert new["visibility"] == "open" and new["game_type"] == "reverse" and new["status"] == "lobby"
-    hosts = raw_db.execute("SELECT name FROM players WHERE room_id = ? AND is_host = 1", (new["id"],)).fetchall()
-    assert [h[0] for h in hosts] == ["Другой"]  # кто нажал первым, тот и ведёт
+    names = {r[0] for r in raw_db.execute("SELECT name FROM players WHERE room_id = ?", (new["id"],)).fetchall()}
+    assert names == {"Ведущий", "Другой"}  # тот, кто пропал с итогов, места не получил
     # повторное нажатие не плодит места
     host_c.post(f"/api/rooms/{code}/rematch", json={"token": room["token"]})
     assert raw_db.execute("SELECT COUNT(*) FROM players WHERE room_id = ?", (new["id"],)).fetchone()[0] == 2
+    # остальным в состоянии старой игры сказано, куда идти, и выдан их новый токен
+    st = other_c.get(f"/api/reverse/rooms/{code}/state?token={other['token']}").get_json()
+    assert st["room"]["rematch"]["code"] == first["code"]
+    nt = st["room"]["rematch"]["token"]
+    assert other_c.get(f"/api/reverse/rooms/{first['code']}/state?token={nt}").status_code == 200
 
 
 def test_rematch_only_for_remote_players_of_a_finished_game(client, raw_db):
@@ -462,3 +475,44 @@ def test_friends_game_not_listed_when_started_or_blocked(client, raw_db):
     raw_db.execute("UPDATE rooms SET status = 'playing' WHERE code = ?", (code,))
     raw_db.commit()
     assert listing(friend_c).get_json()["games"] == []
+
+
+# ---- лимит игроков ----
+
+
+def test_limit_is_chosen_for_open_games_only_and_kept_in_range(client, raw_db):
+    c, _ = user(client.application, raw_db, "a@example.com")
+    assert make_room(c, visibility="open", maxPlayers=3).status_code == 400  # Панчер: от 4
+    assert make_room(c, visibility="open", maxPlayers=17).status_code == 400  # до 16
+    ok = make_room(c, visibility="open", maxPlayers=6)
+    assert ok.status_code == 200
+    row = raw_db.execute("SELECT max_players FROM rooms WHERE code = ?", (ok.get_json()["code"],)).fetchone()
+    assert row[0] == 6
+    # в закрытой игре выбора нет: берётся предел игры
+    closed = make_room(c, visibility="code", maxPlayers=5, emoji="🐯").get_json()
+    assert raw_db.execute("SELECT max_players FROM rooms WHERE code = ?", (closed["code"],)).fetchone()[0] is None
+    st = c.get(f"/api/rooms/{closed['code']}/state?token={closed['token']}").get_json()
+    assert st["room"]["maxPlayers"] == 16
+
+
+def test_full_game_closes_the_code_too(client, raw_db):
+    app = client.application
+    host_c, _ = user(app, raw_db, "host@example.com")
+    room = make_room(host_c, REVERSE, visibility="open", maxPlayers=2).get_json()
+    other_c, _ = user(app, raw_db, "other@example.com")
+    join(other_c, room["code"], "Другой", "🐼")
+    third_c, _ = user(app, raw_db, "third@example.com")
+    r = third_c.post(f"/api/rooms/{room['code']}/join", json={"name": "Третий", "avatarType": "emoji", "avatarValue": "🐯"})
+    assert r.status_code == 409
+    assert all(g["code"] != room["code"] for g in listing(third_c).get_json()["games"])
+
+
+def test_closed_game_has_the_game_cap(client, raw_db):
+    app = client.application
+    host_c, _ = user(app, raw_db, "host@example.com")
+    room = make_room(host_c, MIRAGE, visibility="code").get_json()
+    for i in range(7):
+        guest = app.test_client()
+        join(guest, room["code"], f"И{i}", ["🐼", "🐸", "🐯", "🐵", "🐰", "🐻", "🦁"][i])
+    extra = app.test_client().post(f"/api/rooms/{room['code']}/join", json={"name": "Лишний", "avatarType": "emoji", "avatarValue": "🐨"})
+    assert extra.status_code == 409  # Миражи: не больше 8

@@ -1,4 +1,4 @@
-import { rematchButton } from "../../onlineUi.js";
+import { rematchButton, followRematch } from "../../onlineUi.js";
 import { api, authApi, reverseApi } from "../../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../../storage.js";
 import { pickTestPlayer, testJoinMode } from "../../devTools.js";
@@ -9,8 +9,15 @@ import { createAvatarPicker, avatarHtml, parseAvatarValue } from "../../avatarPi
 import { avatarWithBadge, decorateScoreRow, friendCtx, withRelations } from "../../friendBadges.js";
 import { escapeHtml } from "../../utils.js";
 import { secretBanner, SECRET_TEXTS } from "../../secretBanner.js";
-import { createPlayButton, stopAllAudio, MAX_CHUNK_SECONDS, MAX_RECORD_SECONDS } from "../../audioTools.js";
+import {
+  createPlayButton,
+  stopAllAudio,
+  MAX_CHUNK_SECONDS,
+  MAX_RECORD_SECONDS,
+  MIN_OWN_PHRASE_SECONDS,
+} from "../../audioTools.js";
 import { createRecorderPanel } from "./recorderPanel.js";
+import { playInterlude, interludeKind } from "./interludes.js";
 import { createRecordingPlayer } from "../../recordingPlayer.js";
 import { shareAllAudioFiles } from "../../audioShare.js";
 import { renderSeatClaim } from "../../seatClaim.js";
@@ -139,7 +146,8 @@ function viewKey(state, introDoneRound) {
   const answered = rv.myAnswer === null || rv.myAnswer === undefined ? "open" : "answered";
   const intro = rv.isImitator && rv.imitationDone === 0 && introDoneRound !== rv.roundNumber ? "intro" : "parts";
   const voted = rv.myVote === null || rv.myVote === undefined ? "open" : "voted";
-  return `round${rv.roundNumber}:${rv.phase}:${role}:${answered}:${rv.originalDone}:${rv.imitationDone}:${intro}:${voted}`;
+  const gaveUp = rv.gaveUp ? "gaveup" : "tried";
+  return `round${rv.roundNumber}:${rv.phase}:${role}:${answered}:${rv.originalDone}:${rv.imitationDone}:${intro}:${voted}:${gaveUp}`;
 }
 
 export function mountReverseRoomPage(container, code) {
@@ -155,6 +163,9 @@ export function mountReverseRoomPage(container, code) {
   // it piece by piece. That step is purely local — remembered per round.
   let introDoneRound = null;
   let panels = [];
+  // Отбивки между этапами раунда: что было на прошлом опросе и какая сейчас играет.
+  let prevSnap = null;
+  let activeInterlude = null;
 
   function teardownView() {
     panels.forEach((panel) => panel.destroy());
@@ -162,8 +173,51 @@ export function mountReverseRoomPage(container, code) {
     updater = null;
   }
 
+  function showInterlude(kind, state) {
+    if (activeInterlude) activeInterlude.cancel();
+    const rv = state.reverse;
+    const speaker = nameOf(state, rv.speakerId);
+    if (kind === "start") {
+      const mine = rv.isSpeaker;
+      activeInterlude = playInterlude("start", {
+        title: mine ? "Говорите!" : `${speaker} говорит`,
+        sub: mine ? "Сейчас запись исходника" : "Приготовьтесь слушать",
+      });
+      return;
+    }
+    if (kind !== "result") {
+      activeInterlude = playInterlude(kind);
+      return;
+    }
+    if (rv.mode === "own" && rv.gaveUp) {
+      const total = (rv.yesCount || 0) + (rv.noCount || 0);
+      activeInterlude = playInterlude("jury", {
+        yes: rv.yesCount || 0,
+        total,
+        accepted: Boolean(rv.accepted),
+        sub: rv.accepted ? `${speaker} получает 1 очко` : "Очков в раунде нет",
+      });
+    } else if (rv.mode === "own") {
+      activeInterlude = playInterlude("stamp", {
+        good: Boolean(rv.accepted),
+        word: rv.accepted ? "ЗАСЧИТАНО!" : "МИМО",
+        title: rv.accepted ? "Угадал(а)!" : "Не засчитали",
+        sub: rv.accepted ? "Отгадывающему +2, загадавшему +1" : "Очков в раунде нет",
+      });
+    } else {
+      const right = (rv.answers || []).some((a) => a.correct);
+      activeInterlude = playInterlude("stamp", {
+        good: right,
+        word: right ? "УГАДАЛИ!" : "МИМО",
+        title: right ? "Кто-то услышал правильно" : "Никто не угадал",
+        sub: "Смотрим ответ",
+      });
+    }
+  }
+
   function stop() {
     stopped = true;
+    if (activeInterlude) activeInterlude.cancel();
     if (pollTimer) clearTimeout(pollTimer);
     teardownView();
     stopAllAudio();
@@ -320,14 +374,19 @@ export function mountReverseRoomPage(container, code) {
         lastState = state;
         lastStatus = state.room.status;
         watchDepartures(state, code);
+        if (followRematch(state, code)) return;
         if (state.me.isHost) {
           syncClaimRequests({ code, token, claims: state.pendingClaims });
           refreshPlayersPanel();
         }
         const key = viewKey(state, introDoneRound);
+        const snap = { status: state.room.status, round: state.reverse ? state.reverse.roundNumber : 0, phase: state.reverse ? state.reverse.phase : null };
+        const kind = interludeKind(prevSnap, snap);
+        prevSnap = snap;
         if (key !== lastKey) {
           lastKey = key;
           renderFull(state, token);
+          if (kind && state.reverse) showInterlude(kind, state);
         } else if (updater) {
           updater(state);
         }
@@ -370,6 +429,15 @@ export function mountReverseRoomPage(container, code) {
         renderFull(lastState, token);
       },
       endGame: () => reverseApi.end(code, token),
+      extraItems:
+        state.room.together && !state.me.isDisplay
+          ? [
+              {
+                text: "📺 Ссылка для ТВ-экрана",
+                run: () => navigator.clipboard.writeText(`${window.location.origin}/reverse/r/${code}/display`).catch(() => {}),
+              },
+            ]
+          : [],
     });
   }
 
@@ -431,9 +499,71 @@ export function mountReverseRoomPage(container, code) {
     return el;
   }
 
+  // Лента шагов раунда и карточка «что сейчас делать» — на каждом экране раунда.
+  function stepsStrip(rv) {
+    const own = rv.mode === "own";
+    const names = own ? ["Исходник", "Эхо", "Угадай", "Голосование"] : ["Исходник", "Эхо", "Угадай"];
+    const now = { recording_original: 0, recording_imitation: 1, guessing: 2, recording_guess: 2, voting: 3, reveal: names.length }[rv.phase];
+    const el = document.createElement("div");
+    el.className = "rv-steps";
+    const row = names.map((_, i) => `<i class="${i < now ? "done" : i === now ? "now" : ""}"></i>`).join("");
+    const labels = names.map((n, i) => (i === now ? `<b>${n}</b>` : `<span>${n}</span>`)).join("");
+    el.innerHTML = `<div class="rv-steps-row">${row}</div><div class="rv-steps-lab">${labels}</div>`;
+    return el;
+  }
+
+  function roleCard(state, rv) {
+    const speaker = nameOf(state, rv.speakerId);
+    const imitator = nameOf(state, rv.imitatorId);
+    let icon = "🎙";
+    let title = "";
+    let sub = "";
+    let you = false;
+    if (rv.phase === "recording_original") {
+      you = rv.isSpeaker;
+      icon = "🎙";
+      title = you ? "Твоя очередь: говори" : `${speaker} записывает фразу`;
+      sub = you ? "Скажи фразу один раз, чётко" : "Приготовьтесь слушать";
+    } else if (rv.phase === "recording_imitation") {
+      you = rv.isImitator;
+      icon = you ? "🎧" : "👂";
+      title = you ? "Твоя очередь: повторяй" : `${imitator} повторяет запись`;
+      sub = you ? "Слушай и записывай то, что услышал(а)" : "Вы смотрите и слушаете";
+    } else if (rv.phase === "recording_guess") {
+      you = rv.isImitator;
+      icon = "🎯";
+      title = you ? "Что было загадано?" : `${imitator} записывает отгадку`;
+      sub = you ? "Послушай запись и скажи свой вариант" : "Скоро узнаем, что получилось";
+    } else if (rv.phase === "guessing") {
+      you = !rv.isSpeaker;
+      icon = "🎯";
+      title = rv.isSpeaker ? "Остальные отгадывают" : "Выбери ответ";
+      sub = rv.isSpeaker ? "Ждём, пока все выберут" : "Что звучало на самом деле?";
+    } else if (rv.phase === "voting") {
+      const voter = !rv.isSpeaker && !rv.isImitator;
+      you = voter;
+      icon = "🗳";
+      title = rv.gaveUp ? "Загадка была нормальной?" : "Засчитать отгадку?";
+      sub = voter
+        ? rv.gaveUp
+          ? `${imitator} сдался(лась). Если «нормальная» наберёт половину, ${speaker} получит 1 очко`
+          : "Сравни оригинал и отгадку"
+        : "Остальные игроки голосуют";
+    } else {
+      return null;
+    }
+    const el = document.createElement("div");
+    el.className = "rv-role" + (you ? " you" : "");
+    el.innerHTML = `<span class="ic">${icon}</span><div><b>${escapeHtml(title)}</b><span>${escapeHtml(sub)}</span></div>`;
+    return el;
+  }
+
   function renderRound(wrap, state, token) {
     const rv = state.reverse;
-    wrap.appendChild(roundLabel(rv));
+    if (rv.totalRounds) wrap.appendChild(roundLabel(rv));
+    wrap.appendChild(stepsStrip(rv));
+    const roleEl = roleCard(state, rv);
+    if (roleEl) wrap.appendChild(roleEl);
 
     if (rv.phase === "recording_original") renderRecordingOriginal(wrap, state, token, rv);
     else if (rv.phase === "recording_imitation") renderRecordingImitation(wrap, state, token, rv);
@@ -532,13 +662,14 @@ export function mountReverseRoomPage(container, code) {
       wrap.appendChild(
         p(
           "tagline",
-          "Скажи в микрофон любую короткую фразу или спой строчку. Печатать ничего не нужно. Остальные услышат её только задом наперёд."
+          "Скажи в микрофон любую фразу или спой строчку, хотя бы 2,4 секунды. Печатать ничего не нужно. Остальные услышат её только задом наперёд."
         )
       );
       const panel = createRecorderPanel({
         idleLabel: "🎙 Записать фразу",
         submitLabel: "✅ Отправить",
         maxSeconds: MAX_RECORD_SECONDS,
+        minSeconds: MIN_OWN_PHRASE_SECONDS,
         onSubmit: (blob) => reverseApi.uploadOriginal(code, token, blob),
       });
       panels.push(panel);
@@ -652,10 +783,28 @@ export function mountReverseRoomPage(container, code) {
       p("tagline", `${nameOf(state, rv.imitatorId)} слушает запись задом наперёд и повторяет её по частям…`)
     );
     wrap.appendChild(progressDots(rv.imitationDone, rv.chunkCount));
+    appendWatch(wrap, rv);
     wrap.appendChild(rolesCard(state, rv));
     if (rv.isSpeaker && rv.phrase) {
       wrap.appendChild(p("hint", `Твоя фраза: «${rv.phrase}»`));
     }
+  }
+
+  // Everybody else waits while the guesser works. Playing on separate phones, they
+  // would be bored, so they get the recordings to follow along (the server only
+  // sends them when it is safe: never the original to the guesser).
+  function appendWatch(wrap, rv) {
+    const w = rv.watch;
+    if (!w) return;
+    const box = document.createElement("div");
+    box.className = "rv-watch";
+    box.appendChild(p("hint", "Пока ждёте, можно послушать:"));
+    if (w.originalUrl) box.appendChild(clipRow("1. Оригинал", w.originalUrl, false));
+    if (w.reversedUrl) box.appendChild(clipRow("Запись задом наперёд (её слышит отгадывающий)", w.reversedUrl, false));
+    (w.pieces || []).forEach((url, i) => box.appendChild(clipRow(`Кусок ${i + 1} — как повторил(а) отгадывающий`, url, false)));
+    if (w.finalUrl) box.appendChild(clipRow("Итог: склейка, перевёрнутая обратно", w.finalUrl, true));
+    else if (w.originalUrl) box.appendChild(p("hint", "Итоговая склейка появится, когда запишут все куски."));
+    wrap.appendChild(box);
   }
 
   // «Свои фразы»: the one who repeated the recording says what they think it was.
@@ -668,7 +817,19 @@ export function mountReverseRoomPage(container, code) {
           "Ты повторил запись по частям. Послушай, что получилось, и скажи в микрофон, что, по-твоему, было загадано."
         )
       );
-      if (rv.listenUrl) wrap.appendChild(createPlayButton(rv.listenUrl, "Прослушать запись", "btn btn-primary"));
+      // «Не могу угадать» shows up only after listening at least once
+      const giveUpBtn = document.createElement("button");
+      giveUpBtn.type = "button";
+      giveUpBtn.className = "btn rv-giveup";
+      giveUpBtn.textContent = "🤷 Не могу угадать";
+      giveUpBtn.hidden = true;
+      if (rv.listenUrl) {
+        const listenBtn = createPlayButton(rv.listenUrl, "Прослушать запись", "btn btn-primary");
+        listenBtn.addEventListener("click", () => {
+          giveUpBtn.hidden = false;
+        });
+        wrap.appendChild(listenBtn);
+      }
       const panel = createRecorderPanel({
         idleLabel: "🎙 Записать отгадку",
         submitLabel: "✅ Отправить отгадку",
@@ -677,46 +838,92 @@ export function mountReverseRoomPage(container, code) {
       });
       panels.push(panel);
       wrap.appendChild(panel.element);
+      giveUpBtn.addEventListener("click", async () => {
+        if (!confirm("Сдаться? Очков в этом раунде у тебя не будет, но ты сможешь послушать оригинал и сравнить.")) return;
+        giveUpBtn.disabled = true;
+        try {
+          await reverseApi.giveUp(code, token);
+        } catch (e) {
+          alert(e.message);
+          giveUpBtn.disabled = false;
+        }
+      });
+      wrap.appendChild(giveUpBtn);
       return;
     }
     wrap.appendChild(heading("🎙 Записывает отгадку"));
     wrap.appendChild(p("tagline", `${nameOf(state, rv.imitatorId)} записывает отгадку…`));
+    appendWatch(wrap, rv);
     wrap.appendChild(rolesCard(state, rv));
   }
 
   // «Свои фразы»: everyone but the guesser listens to the three recordings and votes.
+  // If the guesser gave up, only the listeners vote — on whether the riddle was fair.
   function renderVoting(wrap, state, token, rv) {
     const progress = document.createElement("p");
     progress.className = "tagline";
     const renderProgress = (r) => {
       progress.textContent = `Проголосовали ${r.votedCount} из ${r.voterCount}`;
     };
+    const imitatorName = nameOf(state, rv.imitatorId);
+    const speakerName = nameOf(state, rv.speakerId);
+    // the options differ: accept the guess, or call the riddle fair
+    const options = rv.gaveUp
+      ? [
+          { accept: true, label: "👍 Нормальная", cls: "btn rv-vote-yes" },
+          { accept: false, label: "🤯 Слишком сложная", cls: "btn rv-vote-no" },
+        ]
+      : [
+          { accept: true, label: "✅ Засчитать", cls: "btn rv-vote-yes" },
+          { accept: false, label: "❌ Нет", cls: "btn rv-vote-no" },
+        ];
 
     if (rv.isImitator) {
-      wrap.appendChild(heading("Решаем, засчитать ли"));
-      wrap.appendChild(p("tagline", "Остальные слушают исходник и твою отгадку. Голоса скрыты до конца, сам ты не голосуешь."));
-      wrap.appendChild(clipRow("Твоя отгадка", rv.guessAudioUrl, true));
-    } else {
-      wrap.appendChild(heading("Засчитываем отгадку?"));
+      if (rv.gaveUp) {
+        wrap.appendChild(heading("Не получилось — бывает"));
+        wrap.appendChild(
+          p("tagline", "Очков в этом раунде нет. Послушай оригинал и свою запись, чтобы сравнить, пока остальные оценивают загадку.")
+        );
+        wrap.appendChild(clipRow(`1. Оригинал (${speakerName})`, rv.originalUrl, true));
+        wrap.appendChild(clipRow("2. Твоя запись, перевёрнутая обратно", rv.funnyUrl, false));
+      } else {
+        wrap.appendChild(heading("Решаем, засчитать ли"));
+        wrap.appendChild(p("tagline", "Остальные слушают исходник и твою отгадку. Голоса скрыты до конца, сам ты не голосуешь."));
+        wrap.appendChild(clipRow("Твоя отгадка", rv.guessAudioUrl, true));
+      }
+    } else if (rv.gaveUp && rv.isSpeaker) {
+      wrap.appendChild(heading("Оцениваем твою загадку"));
       wrap.appendChild(
-        p(
-          "tagline",
-          rv.voterCount === 1
-            ? "Решаете вдвоём: послушайте три записи и скажите, совпадает ли смысл."
-            : "Послушайте три записи и решите, совпадает ли смысл."
-        )
+        p("tagline", `${imitatorName} не смог(ла) угадать. Остальные решают, была ли загадка нормальной. Если «нормальная» набирает половину голосов и больше, ты получишь 1 очко.`)
       );
-      wrap.appendChild(clipRow(`1. Исходник (${nameOf(state, rv.speakerId)})`, rv.originalUrl, true));
-      wrap.appendChild(clipRow("2. Перевёрнутая запись", rv.funnyUrl, false));
-      wrap.appendChild(clipRow(`3. Отгадка (${nameOf(state, rv.imitatorId)})`, rv.guessAudioUrl, false));
+      wrap.appendChild(clipRow("Твой оригинал", rv.originalUrl, false));
+    } else {
+      if (rv.gaveUp) {
+        wrap.appendChild(heading("Загадка была нормальной?"));
+        wrap.appendChild(
+          p("tagline", `${imitatorName} не смог(ла) угадать. Послушайте оригинал и запись отгадывающего: загадка была честной или слишком сложной?`)
+        );
+        wrap.appendChild(clipRow(`1. Оригинал (${speakerName})`, rv.originalUrl, true));
+        wrap.appendChild(clipRow(`2. Запись ${imitatorName}, перевёрнутая обратно`, rv.funnyUrl, false));
+      } else {
+        wrap.appendChild(heading("Засчитываем отгадку?"));
+        wrap.appendChild(
+          p(
+            "tagline",
+            rv.voterCount === 1
+              ? "Решаете вдвоём: послушайте три записи и скажите, совпадает ли смысл."
+              : "Послушайте три записи и решите, совпадает ли смысл."
+          )
+        );
+        wrap.appendChild(clipRow(`1. Исходник (${speakerName})`, rv.originalUrl, true));
+        wrap.appendChild(clipRow("2. Перевёрнутая запись", rv.funnyUrl, false));
+        wrap.appendChild(clipRow(`3. Отгадка (${imitatorName})`, rv.guessAudioUrl, false));
+      }
 
       const voted = rv.myVote !== null && rv.myVote !== undefined;
       const row = document.createElement("div");
       row.className = "row-actions";
-      [
-        { accept: true, label: "✅ Засчитать", cls: "btn rv-vote-yes" },
-        { accept: false, label: "❌ Нет", cls: "btn rv-vote-no" },
-      ].forEach((v) => {
+      options.forEach((v) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = v.cls + (voted && rv.myVote === v.accept ? " selected" : "");
@@ -744,20 +951,12 @@ export function mountReverseRoomPage(container, code) {
       if (s.reverse && s.reverse.phase === "voting") renderProgress(s.reverse);
     };
 
+    // The vote can't be cut short: when someone stalls, the host removes them
+    // from the players (the list in the game menu), and the vote closes by itself.
     if (state.me.isHost) {
-      const endBtn = document.createElement("button");
-      endBtn.className = "btn";
-      endBtn.textContent = "Завершить голосование";
-      endBtn.addEventListener("click", async () => {
-        endBtn.disabled = true;
-        try {
-          await reverseApi.reveal(code, token);
-        } catch (e) {
-          alert(e.message);
-          endBtn.disabled = false;
-        }
-      });
-      wrap.appendChild(endBtn);
+      wrap.appendChild(
+        p("hint", "Кто-то завис и не голосует? Уберите его из списка игроков в меню игры: голосование завершится само.")
+      );
     }
   }
 
@@ -845,21 +1044,30 @@ export function mountReverseRoomPage(container, code) {
     const res = document.createElement("div");
     res.className = "guess-result" + (rv.accepted ? " correct" : " wrong");
     const total = rv.yesCount + rv.noCount;
-    res.innerHTML = `<div class="guess-result-text">${
-      rv.accepted ? "✅ Засчитано" : "❌ Не засчитано"
-    } · ${rv.yesCount} из ${total} «за»</div>`;
+    if (rv.gaveUp) {
+      res.className = "guess-result" + (rv.accepted ? " correct" : " wrong");
+      res.innerHTML = `<div class="guess-result-text">🤷 ${escapeHtml(nameOf(state, rv.imitatorId))} не угадал(а) · загадка нормальная: ${rv.yesCount} из ${total}</div>`;
+    } else {
+      res.innerHTML = `<div class="guess-result-text">${
+        rv.accepted ? "✅ Засчитано" : "❌ Не засчитано"
+      } · ${rv.yesCount} из ${total} «за»</div>`;
+    }
     wrap.appendChild(res);
     wrap.appendChild(
       p(
         "tagline",
-        rv.accepted
+        rv.gaveUp
+          ? rv.accepted
+            ? `${nameOf(state, rv.speakerId)} получает 1 очко: загадку признали нормальной. ${nameOf(state, rv.imitatorId)} — без очков.`
+            : "Загадку признали слишком сложной. Очков в этом раунде нет."
+          : rv.accepted
           ? `${nameOf(state, rv.imitatorId)} получает 2 очка, ${nameOf(state, rv.speakerId)} — 1.`
           : "Очков в этом раунде нет."
       )
     );
     wrap.appendChild(clipRow("1. Исходник", rv.originalUrl, false));
     wrap.appendChild(clipRow("2. Перевёрнутая запись", rv.funnyUrl, false));
-    wrap.appendChild(clipRow("3. Отгадка", rv.guessAudioUrl, false));
+    if (rv.guessAudioUrl) wrap.appendChild(clipRow("3. Отгадка", rv.guessAudioUrl, false));
     if (rv.funnyUrl) wrap.appendChild(funnyPlayer(rv.funnyUrl, rv.roundNumber, nameOf(state, rv.speakerId)));
     wrap.appendChild(heading("Очки"));
     wrap.appendChild(leaderboardEl(state.players, friendCtx(state, code, token)));

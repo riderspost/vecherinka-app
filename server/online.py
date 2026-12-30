@@ -12,12 +12,41 @@ from flask import Blueprint, jsonify, request, session
 from . import friends
 from .db import get_db
 from .friends import friend_ids
-from .rooms_common import RoomError, add_player, create_room_and_host, get_player_or_404, get_room_or_404
+from .rooms_common import ONLINE_WINDOW_SECONDS, RoomError, add_player, create_room_and_host, get_player_or_404, get_room_or_404
 
 VISIBILITIES = ("code", "friends", "open")
 # Играть с незнакомыми можно в игры на своих телефонах и только в эти.
 ONLINE_GAMES = ("sentence", "reverse", "mirage")
-OPEN_MAX_PLAYERS = 8
+# Сколько игроков можно в игре: (минимум, предел). Предел действует и в закрытых играх;
+# в открытых ведущий выбирает своё число между минимумом и пределом.
+GAME_LIMITS = {"sentence": (4, 16), "reverse": (2, 12), "mirage": (3, 8)}
+
+
+def game_limits(game_type):
+    return GAME_LIMITS.get(game_type)
+
+
+def effective_max(room):
+    """Сколько игроков пустят в эту игру."""
+    lim = game_limits(room["game_type"])
+    chosen = room["max_players"] if "max_players" in room.keys() else None
+    if not lim:
+        return chosen
+    return min(chosen, lim[1]) if chosen else lim[1]
+
+
+def normalize_max_players(game_type, visibility, raw):
+    """Выбранный лимит для открытой игры. None: выбора нет (закрытая игра) или он не задан."""
+    lim = game_limits(game_type)
+    if not lim or visibility == "code" or raw in (None, ""):
+        return None
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        raise RoomError("Лимит игроков должен быть числом")
+    if n < lim[0] or n > lim[1]:
+        raise RoomError(f"Игроков может быть от {lim[0]} до {lim[1]}")
+    return n
 # Открытая игра в списке, пока кто-то в ней опрашивает сервер (иначе это «призрак» закрытой вкладки).
 LIST_FRESH_SECONDS = 300
 LIST_LIMIT = 60
@@ -108,7 +137,16 @@ def seated_count(db, room_id):
 def check_join(db, room, user_id, is_display=False):
     """Пускает ли игра этого человека. Для игр по коду не мешает ничему."""
     vis = room["visibility"]
+    limit = effective_max(room)
+    if limit and not is_display and seated_count(db, room["id"]) >= limit:
+        raise RoomError("В игре уже нет мест", 409)
     if vis == "code":
+        return
+    if vis == "friends":
+        # Игру видят в списке только друзья, но по ссылке или коду заходит любой: ссылку ведущий дал сам.
+        host_uid = room["created_by_user_id"]
+        if user_id and host_uid and user_id != host_uid and is_blocked_pair(db, host_uid, user_id):
+            raise RoomError("В эту игру войти нельзя", 403)
         return
     if is_display:
         raise RoomError("Экран подключить нельзя: игра не по коду", 400)
@@ -117,14 +155,8 @@ def check_join(db, room, user_id, is_display=False):
     host_uid = room["created_by_user_id"]
     if user_id == host_uid:
         return
-    if vis == "friends":
-        if not host_uid or not friends.are_friends(db, host_uid, user_id) or is_blocked_pair(db, host_uid, user_id):
-            raise RoomError("Эта игра только для друзей ведущего", 403)
-        return
     if is_banned(db, user_id):
         raise RoomError("Открытые игры для вас сейчас закрыты", 403)
-    if seated_count(db, room["id"]) >= OPEN_MAX_PLAYERS:
-        raise RoomError("В игре уже нет мест", 409)
     others = blocked_with(db, user_id)
     if others:
         marks = ",".join("?" for _ in others)
@@ -139,7 +171,11 @@ def check_join(db, room, user_id, is_display=False):
 def room_extras(room):
     """Что видит клиент про видимость игры (кладётся в state.room)."""
     vis = room["visibility"]
-    return {"visibility": vis, "maxPlayers": OPEN_MAX_PLAYERS if vis == "open" else None}
+    return {
+        "visibility": vis,
+        "maxPlayers": effective_max(room),
+        "together": bool(room["together"]) if "together" in room.keys() else False,
+    }
 
 
 def games_played(db, user_ids):
@@ -177,7 +213,7 @@ def open_games():
         return jsonify({"games": [], "counts": {}, "banned": {"until": ban.get("until"), "permanent": bool(ban.get("permanent"))}})
     game = request.args.get("game")
     args = [LIST_FRESH_SECONDS, uid]
-    sql = """SELECT r.id, r.code, r.game_type, r.created_at, r.visibility,
+    sql = """SELECT r.id, r.code, r.game_type, r.created_at, r.visibility, r.max_players,
                     h.name AS host_name, h.avatar_type, h.avatar_value, h.user_id AS host_uid
              FROM rooms r JOIN players h ON h.room_id = r.id AND h.is_host = 1
              WHERE r.visibility IN ('open', 'friends') AND r.status = 'lobby' AND r.device_mode = 'remote'
@@ -208,7 +244,7 @@ def open_games():
         if not is_mine and r["host_uid"] in hidden:
             continue
         # свою игру человек видит всегда (с пометкой), чужие полные не показываем
-        if not is_mine and len(members) >= OPEN_MAX_PLAYERS:
+        if not is_mine and len(members) >= (effective_max(r) or 99):
             continue
         if not is_mine and hidden and any(m in hidden for m in members):
             continue
@@ -225,7 +261,7 @@ def open_games():
                 "hostAvatarValue": r["avatar_value"],
                 "hostIsFriend": r["host_uid"] in my_friends,
                 "players": len(members),
-                "maxPlayers": OPEN_MAX_PLAYERS,
+                "maxPlayers": effective_max(r),
                 "waitingSeconds": _waiting_seconds(r["created_at"]),
                 "friendsInside": len(inside),
                 "mine": is_mine,
@@ -360,9 +396,23 @@ def accepts_invites(db, user_id):
 # ---------- «Сыграть ещё раз» ----------
 
 
+def rematch_info(db, room, player):
+    """Если ведущий уже открыл новую игру и для этого игрока там есть место: куда переходить."""
+    if not room["rematch_code"] or not player:
+        return None
+    row = db.execute(
+        "SELECT p.token, p.id, r.code FROM players p JOIN rooms r ON r.id = p.room_id "
+        "WHERE r.code = ? AND r.status = 'lobby' AND p.rematch_from = ? AND p.left_at IS NULL",
+        (room["rematch_code"], player["id"]),
+    ).fetchone()
+    if not row:
+        return None
+    return {"code": row["code"], "token": row["token"], "playerId": row["id"]}
+
+
 @online_bp.route("/rooms/<code>/rematch", methods=["POST"])
 def rematch(code):
-    """Первый нажавший открывает такую же игру и становится ведущим, остальные заходят в неё."""
+    """«Сыграть ещё раз»: только ведущий. Сразу создаётся такая же игра, и все, кто сейчас на итогах, уже в ней."""
     data = request.get_json(silent=True) or {}
     db = get_db()
     room = get_room_or_404(db, code)
@@ -371,39 +421,18 @@ def rematch(code):
     me = get_player_or_404(db, room["id"], data.get("token"))
     if not me or me["is_display"]:
         return _error("Вы не участвуете в этой игре", 403)
+    if not me["is_host"]:
+        return _error("Новую игру открывает ведущий", 403)
     if room["status"] not in ("finished", "final_results"):
         return _error("Игра ещё идёт", 409)
     if room["device_mode"] != "remote" or room["game_type"] not in ONLINE_GAMES:
         return _error("Эту игру повторить нельзя", 400)
     uid = me["user_id"]
 
-    existing = None
-    if room["rematch_code"]:
-        existing = db.execute(
-            "SELECT * FROM rooms WHERE code = ? AND status = 'lobby'", (room["rematch_code"],)
-        ).fetchone()
+    info = rematch_info(db, room, me)
+    if info:  # уже открыли: возвращаем то же место
+        return jsonify(info)
     try:
-        if existing:
-            check_join(db, existing, uid)
-            already = db.execute(
-                "SELECT token, id FROM players WHERE room_id = ? AND left_at IS NULL AND is_display = 0 AND "
-                "((user_id IS NOT NULL AND user_id = ?) OR device_id = ?)",
-                (existing["id"], uid, me["device_id"]),
-            ).fetchone()
-            if already:
-                return jsonify({"code": existing["code"], "token": already["token"], "playerId": already["id"]})
-            token, player_id = add_player(
-                db,
-                existing,
-                me["name"],
-                me["avatar_type"],
-                me["avatar_value"],
-                gender=me["gender"],
-                user_id=uid,
-                device_id=me["device_id"],
-            )
-            db.commit()
-            return jsonify({"code": existing["code"], "token": token, "playerId": player_id})
         vis = room["visibility"]
         one_room = False
         if room["game_type"] == "mirage":
@@ -421,15 +450,43 @@ def rematch(code):
             gender=me["gender"],
             device_id=me["device_id"],
             visibility=vis,
+            together=bool(room["together"]) or one_room,
+            max_players=room["max_players"],
         )
     except RoomError as e:
         return _error(e.message, e.status)
+    db.execute("UPDATE players SET rematch_from = ? WHERE id = ?", (me["id"], player_id))
     if room["game_type"] == "reverse":
         db.execute("UPDATE rooms SET reverse_mode = ? WHERE id = ?", (room["reverse_mode"], _rid))
     elif room["game_type"] == "mirage":
         from . import mirage_game as mg
 
         mg.ensure_state(db, _rid, one_room=one_room)
+    # Остальные: кто остался в игре и сейчас в сети (ушедшие с итогов места не получают).
+    new_room = get_room_or_404(db, new_code)
+    now = time.time()
+    others = db.execute(
+        "SELECT * FROM players WHERE room_id = ? AND id != ? AND is_display = 0 AND left_at IS NULL ORDER BY rowid",
+        (room["id"], me["id"]),
+    ).fetchall()
+    for p in others:
+        last = p["last_seen_at"]
+        if last is None or now - last > ONLINE_WINDOW_SECONDS:
+            continue
+        try:
+            _t, new_pid = add_player(
+                db,
+                new_room,
+                p["name"],
+                p["avatar_type"],
+                p["avatar_value"],
+                gender=p["gender"],
+                user_id=p["user_id"],
+                device_id=p["device_id"],
+            )
+        except RoomError:
+            continue  # например, не хватило места или аватар занят: человек зайдёт сам
+        db.execute("UPDATE players SET rematch_from = ? WHERE id = ?", (p["id"], new_pid))
     db.execute("UPDATE rooms SET rematch_code = ? WHERE id = ?", (new_code, room["id"]))
     db.commit()
     return jsonify({"code": new_code, "token": token, "playerId": player_id})

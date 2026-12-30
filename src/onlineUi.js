@@ -3,7 +3,7 @@
 
 import { onlineApi } from "./api.js";
 import { openBottomSheet } from "./swipeSheet.js";
-import { saveSession } from "./storage.js";
+import { saveSession, clearSession } from "./storage.js";
 import { navigate } from "./router.js";
 import { gameById } from "./games.js";
 import { confirmLeaveForCreate } from "./activeGame.js";
@@ -100,7 +100,7 @@ export function visibilityPicker({ authenticated, initial }) {
   if (!authenticated) {
     const note = document.createElement("small");
     note.className = "on-vis-note";
-    note.textContent = "Войдите в аккаунт, чтобы создать игру для друзей или открытую.";
+    note.textContent = "Войдите в аккаунт, чтобы создать открытую игру.";
     wrap.appendChild(note);
   }
   return { element: wrap, getValue: () => value, setValue: (v) => { value = v; paint(); } };
@@ -112,11 +112,18 @@ export function waitText(seconds) {
   return `${Math.round(seconds / 60)} мин`;
 }
 
-// «Сыграть ещё раз»: первый нажавший открывает такую же игру, остальные заходят в неё.
+// «Сыграть ещё раз» есть только у ведущего: он открывает такую же игру, и все, кто сидит на итогах,
+// уже в ней. Остальным вместо кнопки подпись.
 export function rematchButton(gameId, state, code, token) {
   const room = state.room || {};
   const me = state.me || {};
   if (me.isDisplay || room.deviceMode === "local") return null;
+  if (!me.isHost) {
+    const note = document.createElement("p");
+    note.className = "wz-note on-rematch-wait";
+    note.textContent = "Ведущий может начать новую игру: вы попадёте в неё сами.";
+    return note;
+  }
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "btn on-rematch";
@@ -138,4 +145,23 @@ export function rematchButton(gameId, state, code, token) {
     }
   });
   return btn;
+}
+
+// Ведущий открыл новую игру, и для вас там уже есть место: переходим в неё сами.
+export function followRematch(state, code) {
+  const r = state && state.room && state.room.rematch;
+  if (!r || r.code === code) return false;
+  const gameId = state.room.gameType || gameIdFromPath();
+  const game = gameById(gameId);
+  clearSession(code);
+  saveSession(r.code, { token: r.token, playerId: r.playerId });
+  navigate(game.roomPath(r.code));
+  return true;
+}
+
+function gameIdFromPath() {
+  const p = window.location.pathname;
+  if (p.startsWith("/reverse/")) return "reverse";
+  if (p.startsWith("/mirage/")) return "mirage";
+  return "sentence";
 }

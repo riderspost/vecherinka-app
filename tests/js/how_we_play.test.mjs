@@ -4,7 +4,7 @@ import { ACCESS, defaultChoice, resolveVisibility, isLocked } from "../../src/ho
 
 test("card order: invitation, friends, everyone", () => {
   assert.deepEqual(ACCESS.map((o) => o.value), ["code", "friends", "open"]);
-  assert.equal(ACCESS[0].icon, "🎟");
+  assert.equal(ACCESS[0].icon, "🔒");
   assert.equal(ACCESS[0].needsAccount, false);
 });
 

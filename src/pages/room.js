@@ -1,8 +1,8 @@
-import { rematchButton } from "../onlineUi.js";
+import { rematchButton, followRematch } from "../onlineUi.js";
 import { api, authApi } from "../api.js";
 import { loadSession, saveSession, clearSession, getDeviceId } from "../storage.js";
 import { navigate } from "../router.js";
-import { sameSig } from "../renderGuard.js";
+import { sameSig, forgetSig } from "../renderGuard.js";
 import { createAvatarPicker, avatarHtml, parseAvatarValue } from "../avatarPicker.js";
 import { avatarWithBadge, decorateScoreRow, friendCtx, withRelations } from "../friendBadges.js";
 import { escapeHtml } from "../utils.js";
@@ -48,6 +48,8 @@ async function leaveFinishedRoom(state, token, code) {
 
 export function mountRoomPage(container, code, opts) {
   closeGameMenu();
+  // контейнер мог остаться с прошлым экраном игры: подпись «ничего не изменилось» от него не годится
+  forgetSig(container);
   const asDisplay = Boolean(opts && opts.asDisplay);
   let pollTimer = null;
   let lastAnsweringKey = null;
@@ -234,6 +236,7 @@ export function mountRoomPage(container, code, opts) {
         lastState = state;
         lastStatus = state.room.status;
         watchDepartures(state, code);
+        if (followRematch(state, code)) return;
         if (state.me.isHost) {
           syncClaimRequests({ code, token, claims: state.pendingClaims });
           refreshPlayersPanel();
@@ -277,6 +280,15 @@ export function mountRoomPage(container, code, opts) {
         render(lastState, token, true);
       },
       endGame: () => api.endGame(code, token),
+      // ТВ-экран есть только когда все сидят вместе
+      extraItems: room.together && !state.me.isDisplay
+        ? [
+            {
+              text: "📺 Ссылка для ТВ-экрана",
+              run: () => navigator.clipboard.writeText(`${window.location.origin}/r/${code}/display`).catch(() => {}),
+            },
+          ]
+        : [],
     });
   }
 

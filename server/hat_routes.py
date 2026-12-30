@@ -372,7 +372,7 @@ def _build_state(db, room, player):
     ).fetchall()
     active = [p for p in players if not p["is_display"]]
     state = {
-        "room": {"code": room["code"], "status": room["status"], "deviceMode": room["device_mode"]},
+        "room": {"code": room["code"], "status": room["status"], "deviceMode": room["device_mode"], "together": bool(room["together"])},
         "players": add_relations(db, players_with_presence(players), players, player),
         "me": player_public(player),
         "canStart": room["status"] == "lobby" and hg.MIN_PLAYERS <= len(active) <= hg.MAX_PLAYERS,

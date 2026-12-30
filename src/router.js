@@ -47,18 +47,27 @@ export function parseRoute(pathname) {
   }
   if (parts[0] === "mirage") {
     if (parts[1] === "r" && parts[2]) {
+      if (parts[3] === "display") {
+        return { name: "mirageDisplay", code: parts[2].toUpperCase() };
+      }
       return { name: "mirageRoom", code: parts[2].toUpperCase() };
     }
     return { name: "mirageHome" };
   }
   if (parts[0] === "hat") {
     if (parts[1] === "r" && parts[2]) {
+      if (parts[3] === "display") {
+        return { name: "hatDisplay", code: parts[2].toUpperCase() };
+      }
       return { name: "hatRoom", code: parts[2].toUpperCase() };
     }
     return { name: "hatHome" };
   }
   if (parts[0] === "reverse") {
     if (parts[1] === "r" && parts[2]) {
+      if (parts[3] === "display") {
+        return { name: "reverseDisplay", code: parts[2].toUpperCase() };
+      }
       return { name: "reverseRoom", code: parts[2].toUpperCase() };
     }
     return { name: "reverseHome" };

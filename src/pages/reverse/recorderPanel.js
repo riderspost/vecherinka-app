@@ -21,6 +21,7 @@ export function createRecorderPanel({
   idleLabel = "🎙 Начать запись",
   submitLabel = "✅ Отправить",
   maxSeconds = MAX_RECORD_SECONDS,
+  minSeconds = 0,
   onSubmit,
 }) {
   const panel = document.createElement("div");
@@ -120,7 +121,16 @@ export function createRecorderPanel({
       (res) => {
         levelFill = null;
         timerEl = null;
-        if (!destroyed) showRecorded(res);
+        if (destroyed) return;
+        if (minSeconds && res.durationSec < minSeconds) {
+          const need = String(minSeconds).replace(".", ",");
+          errorEl.textContent = `Запись слишком короткая: нужно хотя бы ${need} с, а получилось ${res.durationSec
+            .toFixed(1)
+            .replace(".", ",")} с. Скажи фразу подлиннее и запиши заново.`;
+          showIdle();
+          return;
+        }
+        showRecorded(res);
       },
       (e) => {
         levelFill = null;

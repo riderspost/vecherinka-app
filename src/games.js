@@ -7,6 +7,7 @@
 //   modes     where it is played: "inperson" (all in one room), "remote" (online);
 //             a game can have both and then shows up under both filters
 //   min       the fewest players the game needs
+//   max       the most players (the same cap for every kind of game; open games may choose less)
 //   tone      which gradient the tile wears (t1..t4 in styles.css); tones
 //             repeat when there are more games than gradients
 export const GAMES = [
@@ -19,6 +20,7 @@ export const GAMES = [
     desc: "Придумывайте смешные продолжения фраз и голосуйте за лучшие",
     modes: ["inperson", "remote"],
     min: 4,
+    max: 16,
     tone: 1,
   },
   {
@@ -41,6 +43,7 @@ export const GAMES = [
     desc: "Фраза звучит задом наперёд. Повторите на слух и узнайте, что загадано",
     modes: ["inperson", "remote"],
     min: 2,
+    max: 12,
     tone: 3,
   },
   {
@@ -63,6 +66,7 @@ export const GAMES = [
     desc: "Странные картинки: дайте ассоциацию так, чтобы угадали не все",
     modes: ["inperson", "remote"],
     min: 3,
+    max: 8,
     tone: 1,
   },
 ];

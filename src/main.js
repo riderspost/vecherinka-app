@@ -13,6 +13,9 @@ import { renderCoinsPage } from "./pages/coins.js";
 import { renderTermsPage } from "./pages/terms.js";
 import { renderHatHome } from "./pages/hat/home.js";
 import { mountHatRoomPage } from "./pages/hat/room.js";
+import { mountHatTv } from "./pages/hat/tv.js";
+import { mountReverseTv } from "./pages/reverse/tv.js";
+import { mountMirageTv } from "./pages/mirage/tv.js";
 import { renderMirageHome } from "./pages/mirage/home.js";
 import { mountMirageRoomPage } from "./pages/mirage/room.js";
 import { renderInvitePage } from "./pages/friends/invitePage.js";
@@ -108,6 +111,12 @@ function drawRoute(route) {
     renderMirageHome(app);
   } else if (route.name === "mirageRoom") {
     mountMirageRoomPage(app, route.code);
+  } else if (route.name === "hatDisplay") {
+    mountHatTv(app, route.code);
+  } else if (route.name === "reverseDisplay") {
+    mountReverseTv(app, route.code);
+  } else if (route.name === "mirageDisplay") {
+    mountMirageTv(app, route.code);
   } else if (route.name === "hatHome") {
     renderHatHome(app);
   } else if (route.name === "hatRoom") {

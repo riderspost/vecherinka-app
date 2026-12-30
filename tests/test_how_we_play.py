@@ -24,4 +24,4 @@ def test_wizards_use_shared_step_and_no_old_picker():
 
 def test_lobby_shows_access_plaque():
     s = (ROOT / "src/lobby.js").read_text()
-    assert "по приглашению" in s and "для друзей" in s and "для всех" in s
+    assert "закрытая игра" in s and "открытая для друзей" in s and "открытая для всех" in s

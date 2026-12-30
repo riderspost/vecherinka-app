@@ -213,6 +213,8 @@ def create_room():
             created_by_user_id=session.get("user_id"),
             device_id=data.get("deviceId"),
             visibility=data.get("visibility"),
+            together=bool(data.get("together")),
+            max_players=data.get("maxPlayers"),
         )
     except RoomError as e:
         return error(e.message, e.status)
@@ -379,6 +381,7 @@ def _build_state(db, room, player):
             "currentRound": room["current_round"],
             "totalRounds": game.TOTAL_ROUNDS,
             **online.room_extras(room),
+            "rematch": online.rematch_info(db, room, player),
         },
         "players": add_relations(
             db, players_with_presence(players), players, player, with_games=room["visibility"] == "open"

@@ -1,4 +1,4 @@
-import { createHowChoice, showHowWePlayStep, chosenVisibility } from "../../howWePlay.js";
+import { createHowChoice, showHowWePlayStep, chosenVisibility, chosenMaxPlayers } from "../../howWePlay.js";
 import { authApi, reverseApi } from "../../api.js";
 import { confirmLeaveForCreate } from "../../activeGame.js";
 import { saveSession, getDeviceId } from "../../storage.js";
@@ -111,7 +111,7 @@ export function renderReverseHome(container) {
       container,
       how,
       { current: 2, total: TOTAL_STEPS, onBack: showRulesStep },
-      { onNext: showModeStep }
+      { gameId: "reverse", onNext: showModeStep }
     );
   }
 
@@ -221,7 +221,7 @@ export function renderReverseHome(container) {
           btn.disabled = false;
           return;
         }
-        const res = await reverseApi.createRoom({ name, ...avatar, deviceId: getDeviceId(), mode, visibility: chosenVisibility(how) });
+        const res = await reverseApi.createRoom({ name, ...avatar, deviceId: getDeviceId(), mode, visibility: chosenVisibility(how), together: how.together, maxPlayers: chosenMaxPlayers(how) });
         saveSession(res.code, { token: res.token, playerId: res.playerId });
         navigate(`/reverse/r/${res.code}`);
       } catch (e) {
