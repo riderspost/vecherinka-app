@@ -38,3 +38,16 @@ def test_menu_and_lobby_show_rules_for_every_game():
     assert "Как играть" in (SRC / "lobby.js").read_text(encoding="utf-8")
     for g, f in GAMES.items():
         assert f'gameType: "{g}"' in (SRC / f).read_text(encoding="utf-8")
+
+
+def test_lobbies_have_no_old_rules_text():
+    """В лобби нет старого текстового блока правил: есть пункт «Правила» и кнопка «Как играть»."""
+    for rel in ("pages/reverse/room.js", "pages/mirage/room.js", "pages/hat/room.js"):
+        text = (SRC / rel).read_text(encoding="utf-8")
+        assert "notes:" not in text and "notes," not in text, rel
+
+
+def test_limit_ticks_are_placed_by_value():
+    """Подписи шкалы лимита стоят по значению, а не «поровну» (иначе не совпадают с ползунком)."""
+    text = (SRC / "howWePlay.js").read_text(encoding="utf-8")
+    assert "--hw-thumb" in text and "justify-content: space-between" not in (SRC / "online.css").read_text(encoding="utf-8").split(".hw-limit-ticks")[1].split("}")[0]

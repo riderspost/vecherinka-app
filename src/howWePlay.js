@@ -33,11 +33,19 @@ function limitSlider(choice, game) {
   ticks.className = "hw-limit-ticks";
   const hint = document.createElement("p");
   hint.className = "wz-note";
-  const mid = [];
-  const stepN = Math.max(1, Math.round((game.max - game.min) / 3));
-  for (let v = game.min; v <= game.max; v += stepN) mid.push(v);
-  if (mid[mid.length - 1] !== game.max) mid.push(game.max);
-  ticks.innerHTML = mid.map((v) => `<span>${v}</span>`).join("");
+  // Подписи стоят ровно под делениями: позиция считается по значению, а не «поровну».
+  const span = game.max - game.min;
+  const every = Math.max(1, Math.ceil(span / 6));
+  const marks = [];
+  for (let v = game.min; v <= game.max; v += every) marks.push(v);
+  if (marks[marks.length - 1] !== game.max) {
+    // последнюю подпись не лепим вплотную к предыдущей
+    if (game.max - marks[marks.length - 1] < every / 2 + 0.5) marks.pop();
+    marks.push(game.max);
+  }
+  ticks.innerHTML = marks
+    .map((v) => `<span style="left:calc(var(--hw-thumb) / 2 + (100% - var(--hw-thumb)) * ${(v - game.min) / span})">${v}</span>`)
+    .join("");
   function draw() {
     label.textContent = `Сколько игроков максимум: ${choice.maxPlayers}`;
     hint.textContent = `Старт от ${game.min}. Когда наберётся ${choice.maxPlayers}, игра пропадёт из списка «Онлайн», а вход по коду закроется.`;

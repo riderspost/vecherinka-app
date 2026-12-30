@@ -437,9 +437,9 @@ export function mountMirageRoomPage(container, code) {
       roomPath: `/mirage/r/${code}`,
       gameTitle: "Миражи",
       gameType: "mirage",
+      tvPath: m.oneRoom ? `/mirage/r/${code}/display` : null,
       showSteps: false,
       startGame: () => mirageApi.start(code, token),
-      notes: [`🃏 Играют от ${state.minPlayers} человек. Нужно набрать 30 очков.`],
     });
     // The mode under the invitation: the host can change it, the others see it.
     const modes = [
@@ -455,8 +455,9 @@ export function mountMirageRoomPage(container, code) {
         state.me.isHost ? "<u>Сменить</u>" : ""
       }`
     );
-    const invite = wrap.querySelector(".wz-invite");
-    if (invite && invite.parentNode) invite.parentNode.insertBefore(chip, invite.nextSibling);
+    // у ведущего режим стоит под QR, у остальных (QR нет) под заголовком
+    const anchor = wrap.querySelector(".wz-invite") || wrap.querySelector(".wz-nav");
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(chip, anchor.nextSibling);
     if (!state.me.isHost) return;
     chip.addEventListener("click", () => {
       const overlay = el("div", "mm-overlay");

@@ -483,23 +483,13 @@ export function mountReverseRoomPage(container, code) {
   // --- lobby ---
 
   function renderLobby(wrap, state, token) {
-    const players = state.players.filter((pl) => !pl.isDisplay);
-    const notes = [
-      isOwn(state)
-        ? "Режим: свои фразы. Один игрок загадывает и записывает фразу голосом, второй отгадывает, остальные слушают и голосуют."
-        : "Режим: загадывает компьютер. Один игрок говорит фразу, второй повторяет её задом наперёд, остальные выбирают ответ.",
-      "🎙 Каждому понадобится микрофон на своём телефоне.",
-    ];
-    if (players.length >= state.minPlayers) {
-      notes.push("Раундов сколько угодно: играйте, пока не надоест. Хост завершает игру кнопкой «Завершить игру» и показывает итоги.");
-    }
     renderLobbyView(wrap, state, token, code, {
       roomPath: `/reverse/r/${code}`,
       gameTitle: "Реверс",
       gameType: "reverse",
+      tvPath: state.room.together ? `/reverse/r/${code}/display` : null,
       showSteps: false,
       startGame: () => reverseApi.start(code, token),
-      notes,
     });
   }
 

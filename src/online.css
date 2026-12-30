@@ -67,7 +67,14 @@
 .hw-login { margin-left: auto; border: 0; background: none; color: #ffd23f; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .hw-limit { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .hw-limit input[type="range"] { width: 100%; accent-color: #ff5da2; }
-.hw-limit-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim, #b8a9d9); }
+.hw-limit { --hw-thumb: 24px; }
+.hw-limit-ticks { position: relative; height: 16px; font-size: 11px; color: var(--text-dim, #b8a9d9); }
+.hw-limit-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+.hw-limit input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; height: var(--hw-thumb); margin: 0; }
+.hw-limit input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.22); }
+.hw-limit input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.22); }
+.hw-limit input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--hw-thumb); height: var(--hw-thumb); margin-top: calc(-1 * (var(--hw-thumb) - 6px) / 2); border-radius: 50%; border: 0; background: #ff5da2; }
+.hw-limit input[type="range"]::-moz-range-thumb { width: var(--hw-thumb); height: var(--hw-thumb); border-radius: 50%; border: 0; background: #ff5da2; }
 
 /* ТВ-экран (табло): крупно, ничего не нажимается */
 .tv-screen { font-size: 1.25em; }

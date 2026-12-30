@@ -443,6 +443,7 @@ function renderLobby(wrap, state, token, code) {
     roomPath: `/r/${code}`,
     gameTitle: "Панчер",
     gameType: "sentence",
+    tvPath: state.room.together ? `/r/${code}/display` : null,
     showSteps: false, // «Кто вы» is the last step of the bar
     startGame: () => api.startGame(code, token),
   });

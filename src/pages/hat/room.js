@@ -603,9 +603,9 @@ export function mountHatRoomPage(container, code) {
       roomPath: `/hat/r/${code}`,
       gameTitle: "Шляпа",
       gameType: "hat",
+      tvPath: state.room.together ? `/hat/r/${code}/display` : null,
       showSteps: false,
       startGame: () => hatApi.start(code, token),
-      notes: [`✍️ Каждый напишет по ${WORDS} слов. Играют от ${state.minPlayers} до ${state.maxPlayers} человек.`],
     });
   }
 

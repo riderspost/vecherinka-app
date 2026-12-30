@@ -105,6 +105,24 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       rulesBtn.addEventListener("click", () => openRulesSheet(opts.gameType));
       root.appendChild(rulesBtn);
     }
+    // Ссылка для ТВ-экрана (только у ведущего, только когда сидим рядом): на ТВ видно, как заходят игроки.
+    if (isHost && opts.tvPath) {
+      const tvBtn = document.createElement("button");
+      tvBtn.type = "button";
+      tvBtn.className = "lobby-rules-btn lobby-tv-btn";
+      tvBtn.textContent = "📺 Ссылка для ТВ-экрана";
+      tvBtn.addEventListener("click", async () => {
+        const url = `${window.location.origin}${opts.tvPath}`;
+        try {
+          await navigator.clipboard.writeText(url);
+          tvBtn.textContent = "✓ Ссылка скопирована";
+        } catch (e) {
+          window.prompt("Скопируйте ссылку для ТВ", url);
+        }
+        setTimeout(() => { tvBtn.textContent = "📺 Ссылка для ТВ-экрана"; }, 1800);
+      });
+      root.appendChild(tvBtn);
+    }
     const text = `Играем в «${gameTitle}», код игры ${code}.`;
     if (isHost) root.appendChild(createShareBlock({ url: shareUrl, text }));
     // Друзей в сети можно позвать только в игры на своих телефонах и только вошедшему в аккаунт.
