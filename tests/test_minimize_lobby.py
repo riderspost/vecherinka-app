@@ -68,3 +68,13 @@ def test_lobby_menu_has_a_minimize_item_before_leave_and_close():
     lobby = src.split("if (lobby) {", 1)[1].split("} else {", 1)[0]
     assert "Свернуть" in lobby and "minimizeGame" in lobby
     assert lobby.index("Свернуть") < lobby.index("Закрыть игру") < lobby.index("Выйти из игры")
+
+
+def test_lobby_menu_does_not_duplicate_code_and_tv_link():
+    # Код, QR и ссылка для ТВ уже на экране лобби; в меню «⋯» они только у «Слабо?!»
+    src = (ROOT / "src" / "gameMenu.js").read_text(encoding="utf-8")
+    lobby = src.split("if (lobby) {", 1)[1].split("} else {", 1)[0]
+    assert 'o.gameType !== "fanty"' in lobby
+    for line in lobby.splitlines():
+        if "Код игры" in line or "extraItems" in line:
+            assert "!lobbyHasOwnShare" in line
