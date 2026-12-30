@@ -53,7 +53,8 @@ def generate_prompts(count, theme, existing_texts):
         raise AIGenerationError(
             "OPENROUTER_API_KEY не задан на сервере — генерация через AI недоступна"
         )
-    model = os.environ.get("OPENROUTER_MODEL", DEFAULT_MODEL)
+    # пустая строка в .env (OPENROUTER_MODEL=) = модель по умолчанию
+    model = (os.environ.get("OPENROUTER_MODEL") or "").strip() or DEFAULT_MODEL
 
     parts = [f"Придумай {count} новых фраз для игры."]
     if theme:
