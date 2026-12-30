@@ -68,7 +68,7 @@ def _send_verification_code(db, user):
         (code, expires_at, user["id"]),
     )
     db.commit()
-    send_email(
+    return send_email(
         user["email"],
         "Код подтверждения — PLYNGER",
         f"""
@@ -117,8 +117,8 @@ def register():
         db.commit()
         user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
-    _send_verification_code(db, user)
-    return jsonify({"ok": True, "email": email, "needsVerification": True})
+    sent = _send_verification_code(db, user)
+    return jsonify({"ok": True, "email": email, "needsVerification": True, "emailSent": bool(sent)})
 
 
 @auth_bp.route("/verify-email", methods=["POST"])
@@ -155,8 +155,8 @@ def resend_code():
 
     db = get_db()
     user = db.execute("SELECT * FROM users WHERE email = ? AND email_verified = 0", (email,)).fetchone()
-    if user:
-        _send_verification_code(db, user)
+    if user and not _send_verification_code(db, user):
+        return error("Не удалось отправить письмо. Попробуйте позже или напишите в поддержку", 502)
     return jsonify({"ok": True})
 
 
@@ -172,8 +172,13 @@ def login():
         return error("Неверный email или пароль")
 
     if not user["email_verified"]:
-        _send_verification_code(db, user)
-        return error("Подтвердите email — мы отправили новый код", needsVerification=True, email=user["email"])
+        sent = _send_verification_code(db, user)
+        return error(
+            "Подтвердите email — мы отправили новый код",
+            needsVerification=True,
+            email=user["email"],
+            emailSent=bool(sent),
+        )
 
     _login(user["id"])
     return jsonify({"ok": True, "email": user["email"]})

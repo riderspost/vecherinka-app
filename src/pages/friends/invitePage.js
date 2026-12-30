@@ -37,8 +37,8 @@ export async function renderInvitePage(container, code) {
   const av = el("span", "fr-av fr-av-big");
   av.appendChild(createAvatarElement({ avatarType: info.inviter.avatarType, avatarValue: info.inviter.avatarValue, name: info.inviter.name }));
   card.appendChild(av);
-  card.appendChild(el("b", "fr-invite-name", info.inviter.name));
-  card.appendChild(el("p", "", "зовёт вас играть в PLYNGER: игры для компании, вечеринок и корпоративов"));
+  card.appendChild(el("b", "fr-invite-name", `${info.inviter.name} зовёт вас играть`));
+  card.appendChild(el("p", "", "Игры для компании: вечеринки и корпоративы"));
 
   const status = el("p", "fr-invite-status");
   const button = (label, onClick, ghost) => {
@@ -57,14 +57,14 @@ export async function renderInvitePage(container, code) {
     );
     card.appendChild(
       button(
-        "Уже есть аккаунт, войти",
+        "Уже есть аккаунт? Войти",
         () => {
           navigate("/account");
         },
         true
       )
     );
-    card.appendChild(el("small", "fr-invite-note", "После регистрации вы получите запрос в друзья."));
+    card.appendChild(el("small", "fr-invite-note", `После регистрации вы получите запрос в друзья от ${info.inviter.name}.`));
     rememberInvite(code);
   } else if (info.relation === "self") {
     card.appendChild(el("p", "fr-invite-status", "Это ваша ссылка. Отправьте её тем, кого хотите позвать."));

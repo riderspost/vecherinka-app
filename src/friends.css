@@ -44,7 +44,11 @@
 .fr-qr { display: grid; place-items: center; min-height: 208px; margin: 4px auto 12px; }
 .fr-qr img { background: #fff; padding: 8px; border-radius: 14px; }
 .fr-qr-off { display: none; }
-.fr-invite-page { min-height: 100vh; width: 100%; display: grid; place-items: center; padding: 20px; }
+.fr-invite-page { --hub-bg: #15112e; --hub-surface: #221b45; --hub-line: #352d63; --hub-text: #f6f2ff; --hub-dim: #b3a9de; --hub-pink: #ff5da2; --hub-orange: #ff9a3c; --hub-cyan: #36d1dc; --hub-live: #5dffa7; min-height: 100vh; width: 100%; display: grid; place-items: center; padding: 20px; }
+/* главная кнопка приглашения: градиент как в лобби, крупная */
+.fr-invite-card .fr-btn-big { margin-top: 6px; padding: 17px 16px; font-size: 17px; border-radius: 16px; background: linear-gradient(90deg, var(--hub-pink), var(--hub-orange)); color: #2b0a1c; box-shadow: 0 8px 24px rgba(255, 93, 162, 0.4); }
+/* второстепенное действие: ссылка */
+.fr-invite-card .fr-btn-ghost.fr-btn-big { margin-top: 0; padding: 12px; background: none; box-shadow: none; color: var(--hub-text); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .fr-invite-card { width: 100%; max-width: 380px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 22px; border-radius: 24px; background: var(--hub-surface); border: 1px solid var(--hub-line); text-align: center; }
 .fr-invite-card p { margin: 0; color: var(--hub-dim); font-size: 14px; }
 .fr-invite-card .fr-invite-status { color: var(--hub-text); font-weight: 600; }

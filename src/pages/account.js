@@ -172,7 +172,7 @@ export function renderAccountPage(container) {
         await navigateAfterAuth();
       } catch (e) {
         if (e.needsVerification) {
-          showVerify(e.email);
+          showVerify(e.email, e.emailSent !== false);
           return;
         }
         msg.error(e.message);
@@ -231,7 +231,7 @@ export function renderAccountPage(container) {
       msg.clear();
       try {
         const res = await authApi.register(emailValue, password);
-        if (res.needsVerification) showVerify(res.email);
+        if (res.needsVerification) showVerify(res.email, res.emailSent !== false);
         else await navigateAfterAuth();
       } catch (e) {
         msg.error(e.message);
@@ -247,7 +247,7 @@ export function renderAccountPage(container) {
     body.appendChild(btn);
   }
 
-  function showVerify(email) {
+  function showVerify(email, emailSent = true) {
     const body = frame("Подтверждение почты", () => showEntry("register"));
     body.appendChild(intro("✉️", "Проверьте почту", `Мы отправили шестизначный код на ${email}. Введите его ниже.`));
 
@@ -291,6 +291,8 @@ export function renderAccountPage(container) {
         resend.disabled = false;
       }, RESEND_COOLDOWN_MS);
     });
+
+    if (!emailSent) msg.error("Не удалось отправить письмо с кодом. Нажмите «Отправить код ещё раз» или попробуйте позже.");
 
     body.appendChild(code);
     body.appendChild(msg.element);

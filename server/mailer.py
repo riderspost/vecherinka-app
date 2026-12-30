@@ -2,8 +2,13 @@ import os
 
 import requests
 
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
-RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL") or "onboarding@resend.dev"
+def _env(name):
+    # Убираем пробелы и кавычки по краям: на хостинге значения часто копируют вместе с ними.
+    return (os.environ.get(name) or "").strip().strip("\"'").strip()
+
+
+RESEND_API_KEY = _env("RESEND_API_KEY")
+RESEND_FROM_EMAIL = _env("RESEND_FROM_EMAIL") or "onboarding@resend.dev"
 
 
 def send_email(to, subject, html, reply_to=None):
