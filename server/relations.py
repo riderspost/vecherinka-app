@@ -76,6 +76,8 @@ def _room_player_for_invite(db, code, token):
     player = get_player_or_404(db, room["id"], token)
     if not player:
         return None, None, _error("Вы не участвуете в этой игре", 403)
+    if not player["is_host"]:
+        return None, None, _error("Звать в игру может только ведущий", 403)
     if not player["user_id"]:
         return None, None, _error("Звать друзей можно после входа в аккаунт", 403)
     if room["game_type"] not in REMOTE_GAMES or room["device_mode"] != "remote":

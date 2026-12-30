@@ -402,6 +402,10 @@ def test_speaker_earns_a_point_per_correct_guesser(client, raw_db):
     scores = {p["id"]: p["totalScore"] for p in get_state(client, code, host_token)["players"]}
     assert scores[speaker] == 3
     assert sorted(scores.values()) == [1, 1, 1, 3]
+    # the reveal says who got what and why
+    gains = get_state(client, code, host_token)["reverse"]["gains"]
+    assert gains[speaker]["points"] == 3 and gains[speaker]["reasons"]
+    assert all(g["points"] == 1 for pid, g in gains.items() if pid != speaker)
 
 
 def test_host_can_force_reveal(client):

@@ -769,7 +769,7 @@ async function renderLobby(wrap, state, token, code, switchPlayer, lobbyUi) {
     wrap.appendChild(waitMsg);
   }
 
-  if (state.room.deviceMode === "remote") {
+  if (state.room.deviceMode === "remote" && state.me.isHost) {
     const invite = document.createElement("p");
     invite.className = "wz-note";
     invite.textContent = "Позовите друзей в эту игру";

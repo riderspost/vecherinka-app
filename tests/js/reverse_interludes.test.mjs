@@ -29,5 +29,5 @@ test("после голосования и после отгадывания: и
 test("без предыдущего состояния и без смены этапа отбивок нет", () => {
   assert.equal(interludeKind(null, at(1, "reveal")), null);
   assert.equal(interludeKind(at(1, "voting"), at(1, "voting")), null);
-  assert.equal(interludeKind(at(1, "recording_guess"), at(1, "voting")), null);
+  assert.equal(interludeKind(at(1, "recording_guess"), at(1, "voting")), "vote");
 });

@@ -40,6 +40,8 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   const isHost = state.me.isHost;
   const players = state.players.filter((p) => !p.isDisplay);
   const needed = state.minPlayers;
+  // QR, код и «Поделиться» видит только ведущий (и общий экран ТВ): звать людей в игру — его дело.
+  const canInvite = isHost || isDisplay;
   const isOpen = state.room.visibility === "open";
   const isFriendsOnly = state.room.visibility === "friends";
 
@@ -66,17 +68,19 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       ${isDisplay ? "" : `<span class="on-pill" data-access="${isOpen ? "open" : isFriendsOnly ? "friends" : "code"}">${isOpen ? "🌍 открытая для всех" : isFriendsOnly ? "👥 открытая для друзей" : "🔒 закрытая игра"}</span>`}
       ${showSteps && isHost && !isDisplay ? `<span class="wz-count">шаг ${stepsTotal} из ${stepsTotal}</span>` : ""}
     </div>
-    <div class="wz-invite">
+    ${canInvite ? `<div class="wz-invite">
       <img class="wz-qr" src="${qrUrl}" alt="QR-код для входа в игру" />
       <div class="wz-code-label">Код игры</div>
       <div class="wz-code">${escapeHtml(code)}</div>
       ${isDisplay ? `<p class="wz-note">Отсканируйте QR или откройте ${escapeHtml(shareUrl)}</p>` : ""}
-    </div>
+    </div>` : ""}
   `;
   // тот же QR-код не запрашиваем заново
   const qrImg = root.querySelector(".wz-qr");
-  if (cache.qr && cache.qrUrl === qrUrl) qrImg.replaceWith(cache.qr);
-  else { cache.qr = qrImg; cache.qrUrl = qrUrl; }
+  if (qrImg) {
+    if (cache.qr && cache.qrUrl === qrUrl) qrImg.replaceWith(cache.qr);
+    else { cache.qr = qrImg; cache.qrUrl = qrUrl; }
+  }
   wrap.appendChild(root);
 
   if (!isDisplay) {
@@ -102,10 +106,10 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       root.appendChild(rulesBtn);
     }
     const text = `Играем в «${gameTitle}», код игры ${code}.`;
-    root.appendChild(createShareBlock({ url: shareUrl, text }));
+    if (isHost) root.appendChild(createShareBlock({ url: shareUrl, text }));
     // Друзей в сети можно позвать только в игры на своих телефонах и только вошедшему в аккаунт.
     const meInList = state.players.find((x) => x.id === state.me.id);
-    if (meInList && meInList.hasAccount && state.room.deviceMode !== "local" && !state.room.together) {
+    if (isHost && meInList && meInList.hasAccount && state.room.deviceMode !== "local" && !state.room.together) {
       const callBtn = document.createElement("button");
       callBtn.type = "button";
       callBtn.className = "fr-call";

@@ -1,5 +1,5 @@
 // Анимационные отбивки «Реверса» между этапами раунда (как в Миражах).
-// Четыре момента: перед записью исходника (кассета + отсчёт 3-2-1),
+// Пять моментов (ещё «три записи на стол» перед голосованием): перед записью исходника (кассета, без отсчёта),
 // после исходника (волна переворачивается), после записи ответа
 // (плёнка склеивается скотчем), после голосования (штамп, а при «не могу
 // угадать» шкала жюри). Нажатие в любом месте пропускает отбивку.
@@ -27,9 +27,8 @@ function bars(count) {
 function scene(kind, opts) {
   if (kind === "start") {
     return {
-      ms: 3000,
-      html: `<div class="rv-il-count" data-count>3</div>
-        <div class="rv-il-tape spin"><div class="rv-il-reel l"></div><div class="rv-il-reel r"></div></div>
+      ms: 2000,
+      html: `<div class="rv-il-tape spin"><div class="rv-il-reel l"></div><div class="rv-il-reel r"></div></div>
         <div class="rv-il-title">${escape(opts.title)}</div>
         <div class="rv-il-sub">${escape(opts.sub)}</div>`,
     };
@@ -48,6 +47,14 @@ function scene(kind, opts) {
       html: `<div class="rv-il-strips"><div class="sl s1"></div><div class="sl s2"></div><div class="sl s3"></div><div class="tp t1"></div><div class="tp t2"></div></div>
         <div class="rv-il-title">Клеим плёнку</div>
         <div class="rv-il-sub">Куски ответа сращиваются скотчем</div>`,
+    };
+  }
+  if (kind === "vote") {
+    return {
+      ms: 2400,
+      html: `<div class="rv-il-table"><div class="cs c1"><b>1</b>Оригинал</div><div class="cs c2"><b>2</b>Наоборот</div><div class="cs c3"><b>3</b>Отгадка</div></div>
+        <div class="rv-il-title">${escape(opts.title || "Сравниваем три записи")}</div>
+        <div class="rv-il-sub">${escape(opts.sub || "")}</div>`,
     };
   }
   if (kind === "stamp") {
@@ -87,24 +94,6 @@ export function playInterlude(kind, opts = {}) {
   overlay.addEventListener("click", finish);
   timers.push(setTimeout(finish, REDUCED() ? Math.min(ms, 1200) : ms));
 
-  const count = overlay.querySelector("[data-count]");
-  if (count) {
-    let n = 3;
-    const step = () => {
-      n -= 1;
-      if (n < 1) {
-        count.textContent = "";
-        return;
-      }
-      count.textContent = String(n);
-      count.style.animation = "none";
-      void count.offsetWidth;
-      count.style.animation = "";
-      timers.push(setTimeout(step, 700));
-    };
-    timers.push(setTimeout(step, 700));
-  }
-
   return {
     cancel() {
       if (gone) return;
@@ -124,6 +113,7 @@ export function interludeKind(prev, cur) {
   if (cur.phase === prev.phase) return null;
   if (prev.phase === "recording_original" && cur.phase === "recording_imitation") return "flip";
   if (prev.phase === "recording_imitation" && (cur.phase === "guessing" || cur.phase === "recording_guess")) return "glue";
+  if (prev.phase === "recording_guess" && cur.phase === "voting") return "vote";
   if (cur.phase === "reveal") return "result";
   return null;
 }

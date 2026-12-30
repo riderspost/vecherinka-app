@@ -27,6 +27,7 @@ import {
   refreshPlayersPanel,
   syncClaimRequests,
 } from "../../hostTools.js";
+import { openRulesSheet } from "../../gameRules.js";
 import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
 
 const POLL_MS = 1500;
@@ -177,12 +178,24 @@ export function mountReverseRoomPage(container, code) {
     if (activeInterlude) activeInterlude.cancel();
     const rv = state.reverse;
     const speaker = nameOf(state, rv.speakerId);
+    const imitator = nameOf(state, rv.imitatorId);
     if (kind === "start") {
       const mine = rv.isSpeaker;
       activeInterlude = playInterlude("start", {
         title: mine ? "Говорите!" : `${speaker} говорит`,
         sub: mine ? "Сейчас запись исходника" : "Приготовьтесь слушать",
       });
+      return;
+    }
+    if (kind === "vote") {
+      const sub = rv.isImitator
+        ? rv.gaveUp
+          ? "Остальные решают, была ли загадка честной"
+          : "Остальные решают, засчитать ли вашу отгадку. Голоса скрыты до конца"
+        : rv.isSpeaker
+        ? "Слушатели оценивают, поняли ли вашу фразу"
+        : "Слушайте по порядку и решайте, засчитать ли отгадку";
+      activeInterlude = playInterlude("vote", { title: rv.isImitator || rv.isSpeaker ? "Три записи на столе" : "Сравниваем три записи", sub });
       return;
     }
     if (kind !== "result") {
@@ -195,22 +208,24 @@ export function mountReverseRoomPage(container, code) {
         yes: rv.yesCount || 0,
         total,
         accepted: Boolean(rv.accepted),
-        sub: rv.accepted ? `${speaker} получает 1 очко` : "Очков в раунде нет",
+        sub: rv.accepted
+          ? `${speaker} получает +1 очко за нормальную загадку. ${imitator} без очков`
+          : "Слишком сложная загадка: очков в раунде нет",
       });
     } else if (rv.mode === "own") {
       activeInterlude = playInterlude("stamp", {
         good: Boolean(rv.accepted),
         word: rv.accepted ? "ЗАСЧИТАНО!" : "МИМО",
-        title: rv.accepted ? "Угадал(а)!" : "Не засчитали",
-        sub: rv.accepted ? "Отгадывающему +2, загадавшему +1" : "Очков в раунде нет",
+        title: rv.accepted ? `${imitator} угадал(а): +2 очка` : "Отгадку не засчитали",
+        sub: rv.accepted ? `${speaker} получает +1 очко за понятную фразу` : "Слушатели решили, что смысл не совпал. Очков нет",
       });
     } else {
-      const right = (rv.answers || []).some((a) => a.correct);
+      const rightCount = (rv.answers || []).filter((a) => a.correct).length;
       activeInterlude = playInterlude("stamp", {
-        good: right,
-        word: right ? "УГАДАЛИ!" : "МИМО",
-        title: right ? "Кто-то услышал правильно" : "Никто не угадал",
-        sub: "Смотрим ответ",
+        good: rightCount > 0,
+        word: rightCount > 0 ? "УГАДАЛИ!" : "МИМО",
+        title: rightCount > 0 ? `Угадали: ${rightCount} из ${(rv.answers || []).length}` : "Никто не угадал",
+        sub: rightCount > 0 ? `Угадавшим по +1 очку, ${speaker} +${rightCount} за чёткую речь` : "Очков в раунде нет",
       });
     }
   }
@@ -470,7 +485,9 @@ export function mountReverseRoomPage(container, code) {
   function renderLobby(wrap, state, token) {
     const players = state.players.filter((pl) => !pl.isDisplay);
     const notes = [
-      isOwn(state) ? "Режим: свои фразы. Фразы придумываете вы сами и записываете голосом." : "Режим: загадывает компьютер.",
+      isOwn(state)
+        ? "Режим: свои фразы. Один игрок загадывает и записывает фразу голосом, второй отгадывает, остальные слушают и голосуют."
+        : "Режим: загадывает компьютер. Один игрок говорит фразу, второй повторяет её задом наперёд, остальные выбирают ответ.",
       "🎙 Каждому понадобится микрофон на своём телефоне.",
     ];
     if (players.length >= state.minPlayers) {
@@ -563,6 +580,12 @@ export function mountReverseRoomPage(container, code) {
     const rv = state.reverse;
     if (rv.totalRounds) wrap.appendChild(roundLabel(rv));
     wrap.appendChild(stepsStrip(rv));
+    const rulesBtn = document.createElement("button");
+    rulesBtn.type = "button";
+    rulesBtn.className = "link-btn rv-rules-btn";
+    rulesBtn.textContent = "📖 Правила";
+    rulesBtn.addEventListener("click", () => openRulesSheet("reverse"));
+    wrap.appendChild(rulesBtn);
     const roleEl = roleCard(state, rv);
     if (roleEl) wrap.appendChild(roleEl);
 
@@ -620,7 +643,8 @@ export function mountReverseRoomPage(container, code) {
     order.forEach((id) => {
       const pl = players.find((x) => x.id === id);
       if (!pl) return;
-      const role = id === rv.speakerId ? "загадывает" : id === rv.imitatorId ? "повторяет" : "угадывает";
+      const role =
+        id === rv.speakerId ? "загадывает" : id === rv.imitatorId ? (isOwn(state) ? "отгадывает" : "повторяет") : isOwn(state) ? "слушает" : "угадывает";
       const item = document.createElement("div");
       item.className = "wz-seat";
       item.innerHTML = `<span class="wz-seat-avatar">${avatarHtml(pl)}</span><span class="wz-seat-who"><span class="wz-seat-name">${escapeHtml(
@@ -799,12 +823,11 @@ export function mountReverseRoomPage(container, code) {
     if (!w) return;
     const box = document.createElement("div");
     box.className = "rv-watch";
-    box.appendChild(p("hint", "Пока ждёте, можно послушать:"));
-    if (w.originalUrl) box.appendChild(clipRow("1. Оригинал", w.originalUrl, false));
-    if (w.reversedUrl) box.appendChild(clipRow("Запись задом наперёд (её слышит отгадывающий)", w.reversedUrl, false));
-    (w.pieces || []).forEach((url, i) => box.appendChild(clipRow(`Кусок ${i + 1} — как повторил(а) отгадывающий`, url, false)));
+    box.appendChild(p("hint", "Пока ждёте, можно послушать то же, что слышит отгадывающий:"));
+    if (w.reversedUrl) box.appendChild(clipRow("Запись задом наперёд", w.reversedUrl, false));
+    (w.pieces || []).forEach((url, i) => box.appendChild(clipRow(`Кусок ${i + 1}: как повторил(а) отгадывающий`, url, false)));
     if (w.finalUrl) box.appendChild(clipRow("Итог: склейка, перевёрнутая обратно", w.finalUrl, true));
-    else if (w.originalUrl) box.appendChild(p("hint", "Итоговая склейка появится, когда запишут все куски."));
+    else if (w.pieces) box.appendChild(p("hint", "Итоговая склейка появится, когда запишут все куски. Оригинал услышите при голосовании."));
     wrap.appendChild(box);
   }
 
@@ -1040,38 +1063,59 @@ export function mountReverseRoomPage(container, code) {
     }
   }
 
+  // «Очки за раунд»: кто сколько получил и за что (как в Миражах).
+  function pointsList(state, rv) {
+    const gains = rv.gains || {};
+    const everyone = state.players.concat(state.leftPlayers || []).filter((pl) => !pl.isDisplay);
+    const ids = new Set(Object.keys(gains));
+    const rows = everyone
+      .filter((pl) => !pl.left || ids.has(pl.id))
+      .slice()
+      .sort((a, b) => (gains[b.id] ? gains[b.id].points : 0) - (gains[a.id] ? gains[a.id].points : 0) || b.totalScore - a.totalScore);
+    const list = document.createElement("div");
+    list.className = "rv-points";
+    rows.forEach((pl) => {
+      const g = gains[pl.id] || { points: 0, reasons: [] };
+      const row = document.createElement("div");
+      row.className = "rv-prow" + (pl.id === state.me.id ? " me" : "") + (g.points > 0 ? " got" : "");
+      const why = g.reasons.length ? g.reasons.join(", ") : "в этом раунде слушал(а)";
+      row.innerHTML = `<span class="rv-av">${avatarHtml(pl)}</span>
+        <span class="rv-prow-who"><b>${escapeHtml(pl.name)}${leftMark(pl)}</b><small>${escapeHtml(why)}</small></span>
+        <span class="rv-prow-pts"><b class="rv-gain">${g.points > 0 ? "+" + g.points : "0"}</b><small>всего ${pl.totalScore}</small></span>`;
+      list.appendChild(row);
+    });
+    return list;
+  }
+
   function renderRevealOwn(wrap, state, token, rv) {
-    wrap.appendChild(heading("Ответ"));
+    const speaker = nameOf(state, rv.speakerId);
+    const imitator = nameOf(state, rv.imitatorId);
+    const total = rv.yesCount + rv.noCount;
+    wrap.appendChild(heading("Результат раунда"));
     const res = document.createElement("div");
     res.className = "guess-result" + (rv.accepted ? " correct" : " wrong");
-    const total = rv.yesCount + rv.noCount;
+    let line;
+    let detail;
     if (rv.gaveUp) {
-      res.className = "guess-result" + (rv.accepted ? " correct" : " wrong");
-      res.innerHTML = `<div class="guess-result-text">🤷 ${escapeHtml(nameOf(state, rv.imitatorId))} не угадал(а) · загадка нормальная: ${rv.yesCount} из ${total}</div>`;
+      line = `🤷 ${imitator} не смог(ла) угадать`;
+      detail = total
+        ? `Загадку назвали нормальной ${rv.yesCount} из ${total} слушателей${rv.accepted ? "" : ", этого мало"}`
+        : "Слушателей нет, загадку не оценивали";
+    } else if (rv.accepted) {
+      line = "✅ Отгадку засчитали";
+      detail = `«Засчитать» нажали ${rv.yesCount} из ${total}`;
     } else {
-      res.innerHTML = `<div class="guess-result-text">${
-        rv.accepted ? "✅ Засчитано" : "❌ Не засчитано"
-      } · ${rv.yesCount} из ${total} «за»</div>`;
+      line = "❌ Отгадку не засчитали";
+      detail = total ? `«Засчитать» нажали только ${rv.yesCount} из ${total}` : "Никто не проголосовал";
     }
+    res.innerHTML = `<div class="guess-result-text">${escapeHtml(line)}<br><small>${escapeHtml(detail)}</small></div>`;
     wrap.appendChild(res);
-    wrap.appendChild(
-      p(
-        "tagline",
-        rv.gaveUp
-          ? rv.accepted
-            ? `${nameOf(state, rv.speakerId)} получает 1 очко: загадку признали нормальной. ${nameOf(state, rv.imitatorId)} — без очков.`
-            : "Загадку признали слишком сложной. Очков в этом раунде нет."
-          : rv.accepted
-          ? `${nameOf(state, rv.imitatorId)} получает 2 очка, ${nameOf(state, rv.speakerId)} — 1.`
-          : "Очков в этом раунде нет."
-      )
-    );
-    wrap.appendChild(clipRow("1. Исходник", rv.originalUrl, false));
+    wrap.appendChild(clipRow(`1. Оригинал (${speaker})`, rv.originalUrl, false));
     wrap.appendChild(clipRow("2. Перевёрнутая запись", rv.funnyUrl, false));
-    if (rv.guessAudioUrl) wrap.appendChild(clipRow("3. Отгадка", rv.guessAudioUrl, false));
-    if (rv.funnyUrl) wrap.appendChild(funnyPlayer(rv.funnyUrl, rv.roundNumber, nameOf(state, rv.speakerId)));
-    wrap.appendChild(heading("Очки"));
-    wrap.appendChild(leaderboardEl(state.players, friendCtx(state, code, token)));
+    if (rv.guessAudioUrl) wrap.appendChild(clipRow(`3. Отгадка (${imitator})`, rv.guessAudioUrl, false));
+    if (rv.funnyUrl) wrap.appendChild(funnyPlayer(rv.funnyUrl, rv.roundNumber, speaker));
+    wrap.appendChild(heading("Очки за раунд"));
+    wrap.appendChild(pointsList(state, rv));
     appendNextButton(wrap, state, token, rv);
   }
 
@@ -1099,8 +1143,6 @@ export function mountReverseRoomPage(container, code) {
   function renderReveal(wrap, state, token, rv) {
     if (rv.mode === "own") return renderRevealOwn(wrap, state, token, rv);
     wrap.appendChild(heading("Ответ"));
-
-    const correctCount = rv.answers.filter((a) => a.correct).length;
 
     const list = document.createElement("div");
     list.className = "guess-options";
@@ -1131,16 +1173,6 @@ export function mountReverseRoomPage(container, code) {
     wrap.appendChild(list);
 
     const speakerName = nameOf(state, rv.speakerId);
-    if (correctCount > 0) {
-      wrap.appendChild(
-        p(
-          "tagline",
-          `Угадавшие получают по 1 очку, а ${speakerName} — ещё ${correctCount} за чёткую речь.`
-        )
-      );
-    } else {
-      wrap.appendChild(p("tagline", "Никто не угадал — очков в этом раунде нет."));
-    }
 
     const clips = document.createElement("div");
     clips.className = "row-actions";
@@ -1149,8 +1181,8 @@ export function mountReverseRoomPage(container, code) {
     wrap.appendChild(clips);
     if (rv.funnyUrl) wrap.appendChild(funnyPlayer(rv.funnyUrl, rv.roundNumber, speakerName));
 
-    wrap.appendChild(heading("Очки"));
-    wrap.appendChild(leaderboardEl(state.players, friendCtx(state, code, token)));
+    wrap.appendChild(heading("Очки за раунд"));
+    wrap.appendChild(pointsList(state, rv));
     appendNextButton(wrap, state, token, rv);
   }
 

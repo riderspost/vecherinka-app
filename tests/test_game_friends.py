@@ -240,6 +240,19 @@ def test_a_guest_cannot_invite(client, raw_db):
     assert r.status_code == 403
 
 
+def test_only_the_host_can_invite(client, raw_db):
+    host_c, _, room, friends = setup_lobby(client, raw_db, friends_online=(True, True))
+    code = room["code"]
+    fc, fid = friends[0]
+    other_c, other_id = friends[1]
+    joined = join(other_c, code, "Гость", "🐼")
+    r = other_c.get(f"/api/rooms/{code}/invitable?token={joined['token']}")
+    assert r.status_code == 403
+    r = other_c.post(f"/api/rooms/{code}/invite", json={"token": joined["token"], "userIds": [fid]})
+    assert r.status_code == 403
+    assert raw_db.execute("SELECT COUNT(*) AS n FROM game_invites").fetchone()["n"] == 0
+
+
 def test_dismiss_and_expiry(client, raw_db):
     host_c, _, room, friends = setup_lobby(client, raw_db)
     code = room["code"]

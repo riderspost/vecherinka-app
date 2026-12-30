@@ -396,19 +396,67 @@ def _build_watch(db, room, rnd, is_speaker, is_imitator, own):
     phase = rnd["phase"]
     if room["together"] or is_imitator or phase not in (rg.PHASE_RECORDING_IMITATION, rg.PHASE_RECORDING_GUESS):
         return None
+    reversed_url = _upload_url(rnd["reversed_file"])
     if not own:
         if is_speaker or phase != rg.PHASE_RECORDING_IMITATION:
             return None
-        return {"reversedUrl": _upload_url(rnd["reversed_file"])}
+        return {"reversedUrl": reversed_url}
     rows = db.execute(
         "SELECT file FROM reverse_chunks WHERE round_id = ? AND kind = ? ORDER BY idx",
         (rnd["id"], rg.KIND_IMITATION),
     ).fetchall()
+    # The straight original stays hidden until the vote: the listeners get the same
+    # reversed recording the guesser hears, so for them it is a riddle too.
     return {
-        "originalUrl": _upload_url(rnd["original_file"]),
+        "reversedUrl": reversed_url,
         "pieces": [_upload_url(r["file"]) for r in rows],
         "finalUrl": _upload_url(rnd["imitation_back_file"]) if phase == rg.PHASE_RECORDING_GUESS else None,
     }
+
+
+def _round_gains(db, room, rnd, answers=None):
+    """Who earned what in a finished round and why: {player_id: {"points": n, "reasons": [..]}}.
+
+    Worked out from the round itself (the same rules that hand out the points),
+    so it needs no extra columns.
+    """
+    gains = {}
+
+    def add(pid, points, reason):
+        g = gains.setdefault(pid, {"points": 0, "reasons": []})
+        g["points"] += points
+        g["reasons"].append(reason)
+
+    speaker, imitator = rnd["speaker_id"], rnd["imitator_id"]
+    if room["reverse_mode"] == rg.MODE_OWN:
+        accepted = bool(rnd["guess_accepted"])
+        if rnd["gave_up"]:
+            add(imitator, 0, "не смог(ла) угадать")
+            if accepted:
+                add(speaker, rg.GAVE_UP_SCORE_SPEAKER, "загадку признали нормальной")
+            else:
+                add(speaker, 0, "загадку признали слишком сложной")
+        elif accepted:
+            add(imitator, rg.OWN_SCORE_GUESSER, "отгадку засчитали")
+            add(speaker, rg.OWN_SCORE_SPEAKER, "его(её) фразу отгадали")
+        else:
+            add(imitator, 0, "отгадку не засчитали")
+            add(speaker, 0, "фразу не отгадали")
+        return gains
+    answers = answers if answers is not None else db.execute(
+        "SELECT * FROM reverse_answers WHERE round_id = ?", (rnd["id"],)
+    ).fetchall()
+    right = [a for a in answers if a["option_index"] == rnd["correct_index"]]
+    for a in answers:
+        if a["option_index"] == rnd["correct_index"]:
+            add(a["player_id"], 1, "угадал(а) фразу")
+        else:
+            add(a["player_id"], 0, "ответил(а) неверно")
+    if right:
+        add(speaker, len(right), f"его(её) фразу поняли: {len(right)}")
+    else:
+        add(speaker, 0, "фразу никто не угадал")
+    return gains
 
 
 def _build_round_state(db, room, player, rnd):
@@ -495,6 +543,8 @@ def _build_round_state(db, room, player, rnd):
             {"playerId": a["player_id"], "optionIndex": a["option_index"], "correct": a["option_index"] == rnd["correct_index"]}
             for a in answers
         ]
+    if phase == rg.PHASE_REVEAL:
+        reverse["gains"] = _round_gains(db, room, rnd, answers if not own else None)
     return reverse
 
 

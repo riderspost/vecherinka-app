@@ -6916,3 +6916,29 @@ h2, h3 {
 .fr-invite-lock { width: 22px; text-align: center; font-size: 15px; flex: none; }
 .fr-invite-tag { font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 3px 9px; white-space: nowrap; background: rgba(255, 255, 255, 0.08); color: var(--text-dim, #b8a9d9); }
 .fr-invite-tag.no { background: rgba(255, 122, 138, 0.16); color: #ff7a8a; border: 1px solid rgba(255, 122, 138, 0.5); }
+
+/* «Реверс»: правила на экране раунда и очки за раунд (как в Миражах) */
+.rv-rules-btn { align-self: center; margin: -2px 0; font-size: 13px; }
+.rv-points { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+.rv-prow { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; background: var(--hub-surface); border: 1.5px solid var(--hub-line); color: var(--hub-text); }
+.rv-prow.me { border-color: var(--hub-pink); }
+.rv-prow.got { background: linear-gradient(135deg, rgba(255,210,63,.12), var(--hub-surface)); }
+.rv-av { width: 36px; height: 36px; flex: none; display: flex; align-items: center; justify-content: center; }
+.rv-prow-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rv-prow-who small { color: var(--hub-dim); font-size: 12px; }
+.rv-prow-pts { display: flex; flex-direction: column; align-items: flex-end; }
+.rv-prow-pts small { color: var(--hub-dim); font-size: 11px; }
+.rv-gain { font-size: 20px; font-weight: 900; color: #ffd23f; }
+.rv-prow:not(.got) .rv-gain { color: var(--hub-dim); }
+.guess-result-text small { font-weight: 500; opacity: .85; }
+
+/* «Реверс»: отбивка «три записи на стол» перед голосованием */
+.rv-il-table { position: relative; width: 220px; height: 130px; }
+.rv-il-table .cs { position: absolute; width: 64px; height: 92px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #1a0f2e; box-shadow: 0 8px 18px rgba(0,0,0,.4); opacity: 0; }
+.rv-il-table .cs b { font-size: 26px; }
+.rv-il-table .c1 { background: #ffd166; left: 6px; top: 20px; animation: rv-il-d1 2.4s forwards; }
+.rv-il-table .c2 { background: #ff7ad9; left: 78px; top: 10px; animation: rv-il-d2 2.4s .25s forwards; }
+.rv-il-table .c3 { background: #7be0c3; left: 150px; top: 20px; animation: rv-il-d3 2.4s .5s forwards; }
+@keyframes rv-il-d1 { 0% { opacity: 0; transform: translate(-80px,-150px) rotate(-30deg); } 30% { opacity: 1; } 55%, 100% { opacity: 1; transform: rotate(-7deg); } }
+@keyframes rv-il-d2 { 0% { opacity: 0; transform: translate(0,-170px) rotate(10deg); } 30% { opacity: 1; } 55%, 100% { opacity: 1; transform: rotate(0); } }
+@keyframes rv-il-d3 { 0% { opacity: 0; transform: translate(80px,-150px) rotate(30deg); } 30% { opacity: 1; } 55%, 100% { opacity: 1; transform: rotate(7deg); } }

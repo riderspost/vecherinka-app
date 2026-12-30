@@ -528,7 +528,8 @@ def test_others_watch_the_guesser_in_own_mode(client):
     upload(client, code, tokens[speaker], "original", make_wav(speech(6)))
     watcher = listeners(tokens, speaker, imitator)[0]
     w = get_state(client, code, tokens[watcher])["reverse"]["watch"]
-    assert w["originalUrl"] and w["pieces"] == [] and w["finalUrl"] is None
+    # listeners get the reversed recording first: the straight original stays hidden until the vote
+    assert w["reversedUrl"] and "originalUrl" not in w and w["pieces"] == [] and w["finalUrl"] is None
     upload(client, code, tokens[imitator], "imitation", make_wav(distinct_chunk(5000, 1)), index=0)
     w = get_state(client, code, tokens[watcher])["reverse"]["watch"]
     assert len(w["pieces"]) == 1
@@ -571,3 +572,24 @@ def test_computer_mode_watchers_get_only_the_reversed_original(client):
     assert w == {"reversedUrl": w["reversedUrl"]} and w["reversedUrl"]
     assert "watch" not in get_state(client, code, tokens[speaker])["reverse"]
     assert "watch" not in get_state(client, code, tokens[imitator])["reverse"]
+
+
+def test_reveal_lists_who_earned_what_in_own_mode(client):
+    code, tokens, host = setup_own(client, players=3)
+    speaker, imitator = play_to_voting(client, code, tokens)
+    for pid in tokens:
+        if pid != imitator:
+            vote(client, code, tokens[pid], True)
+    gains = get_state(client, code, host)["reverse"]["gains"]
+    assert gains[imitator]["points"] == 2 and gains[imitator]["reasons"]
+    assert gains[speaker]["points"] == 1 and gains[speaker]["reasons"]
+
+
+def test_reveal_gains_are_zero_when_the_guess_is_rejected(client):
+    code, tokens, host = setup_own(client, players=3)
+    speaker, imitator = play_to_voting(client, code, tokens)
+    for pid in tokens:
+        if pid != imitator:
+            vote(client, code, tokens[pid], False)
+    gains = get_state(client, code, host)["reverse"]["gains"]
+    assert gains[imitator]["points"] == 0 and gains[speaker]["points"] == 0
