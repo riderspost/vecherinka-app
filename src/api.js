@@ -260,6 +260,8 @@ export const friendsGameApi = {
   invite: (code, token, userIds) => request("POST", `/api/rooms/${code}/invite`, { token, userIds }),
   invites: () => request("GET", "/api/invites"),
   dismiss: (id) => request("POST", `/api/invites/${id}/dismiss`),
+  decline: (id) => request("POST", `/api/invites/${id}/decline`),
+  declines: (code, token) => request("GET", `/api/rooms/${code}/invite-declines?token=${encodeURIComponent(token)}`),
 };
 
 // Онлайн: список открытых игр, блокировки, приватность, «Сыграть ещё раз»

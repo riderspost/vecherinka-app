@@ -5,9 +5,12 @@ import { friendsGameApi } from "./api.js";
 import { gameById, playersWord } from "./games.js";
 import { navigate } from "./router.js";
 import { createAvatarElement } from "./avatarPicker.js";
+import { showInviteToast } from "./friendBadges.js";
 import { sameSig, forgetSig } from "./renderGuard.js";
 
 const POLL_MS = 10000;
+
+
 let timer = null;
 
 export function mountInviteBanner(parent, beforeEl, session) {
@@ -28,7 +31,7 @@ export function mountInviteBanner(parent, beforeEl, session) {
     }
     const game = gameById(inv.gameType);
     // та же плашка, что и в прошлый раз: не пересобираем (аватарка не мигает)
-    if (sameSig(box, [inv.id, inv.gameType, inv.code, inv.fromName, inv.fromAvatarType, inv.fromAvatarValue, inv.playerCount]) && box.firstChild) {
+    if (sameSig(box, [inv.id, inv.gameType, inv.code, inv.fromName, inv.fromAvatarType, inv.fromAvatarValue, inv.playerCount, "v2"]) && box.firstChild) {
       box.hidden = false;
       return;
     }
@@ -51,17 +54,21 @@ export function mountInviteBanner(parent, beforeEl, session) {
     go.className = "ib-go";
     go.textContent = "Войти";
     go.addEventListener("click", () => navigate(game.roomPath(inv.code)));
-    const x = document.createElement("button");
-    x.type = "button";
-    x.className = "ib-x";
-    x.setAttribute("aria-label", "Скрыть");
-    x.textContent = "✕";
-    x.addEventListener("click", () => {
+    // «Отказаться»: хост увидит отказ и больше не сможет позвать в эту игру
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "ib-no";
+    no.textContent = "Отказаться";
+    no.addEventListener("click", () => {
       hiddenIds.add(inv.id);
-      friendsGameApi.dismiss(inv.id).catch(() => {});
+      friendsGameApi.decline(inv.id).catch(() => {});
+      showInviteToast(`Вы отказались от приглашения: ${inv.fromName}`);
       draw(invites);
     });
-    box.append(av, text, go, x);
+    const btns = document.createElement("div");
+    btns.className = "ib-btns";
+    btns.append(no, go);
+    box.append(av, text, btns);
     box.hidden = false;
   }
 

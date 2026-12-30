@@ -15,6 +15,7 @@ import { createShareBlock } from "./shareBlock.js";
 import { openPlayersPanel } from "./hostTools.js";
 import { gameById, playersWord } from "./games.js";
 import { escapeHtml } from "./utils.js";
+import { openRulesSheet, hasRules } from "./gameRules.js";
 
 // "у всех 5 игроков", "21 игрока"
 function playersGen(n) {
@@ -277,6 +278,7 @@ export function drawGameBar(host, o) {
     // Gathering players: stepping out is allowed here too, the game waits and the panel «Вернуться» shows it.
     item("⌄ Свернуть", "Игра подождёт, вернётесь с главного экрана", minimizeGame);
     item("🔗 Код игры", null, () => openCodeSheet(o));
+    if (hasRules(o.gameType)) item("📖 Правила", null, () => openRulesSheet(o.gameType));
     (o.extraItems || []).forEach((x) => item(x.text, null, x.run));
     if (isHost) item("🗑 Закрыть игру", null, () => openCloseLobbySheet(o), true);
     else if (!o.noLeave)
@@ -298,6 +300,7 @@ export function drawGameBar(host, o) {
       );
     }
     item("🔗 Код игры", null, () => openCodeSheet(o));
+    if (hasRules(o.gameType)) item("📖 Правила", null, () => openRulesSheet(o.gameType));
     if (isHost) {
       (o.extraItems || []).forEach((x) => item(x.text, null, x.run));
       item("🏁 Завершить игру для всех", null, () => openEndSheet(o), true);

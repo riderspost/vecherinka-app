@@ -278,3 +278,52 @@ def test_polling_invites_marks_the_user_online_and_is_light(client, raw_db):
         (fid, 0),
     ).fetchall()
     assert any("idx_game_invites_to" in r["detail"] for r in plan)
+
+
+def test_decline_hides_the_invite_and_blocks_a_new_one(client, raw_db):
+    host_c, _, room, friends = setup_lobby(client, raw_db)
+    code, tok = room["code"], room["token"]
+    fc, fid = friends[0]
+    host_c.post(f"/api/rooms/{code}/invite", json={"token": tok, "userIds": [fid]})
+    row = host_c.get(f"/api/rooms/{code}/invitable?token={tok}").get_json()["friends"][0]
+    assert row["inviteState"] == "pending" and row["canInvite"] is False
+    assert host_c.get(f"/api/rooms/{code}/invite-declines?token={tok}").get_json()["declines"] == []
+    inv_id = fc.get("/api/invites").get_json()["invites"][0]["id"]
+    # чужой отказ не проходит
+    other_c, _ = user(client.application, raw_db, "x@example.com")
+    other_c.post(f"/api/invites/{inv_id}/decline")
+    assert len(fc.get("/api/invites").get_json()["invites"]) == 1
+    assert fc.post(f"/api/invites/{inv_id}/decline").status_code == 200
+    assert fc.get("/api/invites").get_json()["invites"] == []
+    row = host_c.get(f"/api/rooms/{code}/invitable?token={tok}").get_json()["friends"][0]
+    assert row["inviteState"] == "declined" and row["canInvite"] is False
+    assert len(host_c.get(f"/api/rooms/{code}/invite-declines?token={tok}").get_json()["declines"]) == 1
+    # повторно позвать нельзя, и приглашение не оживает
+    r = host_c.post(f"/api/rooms/{code}/invite", json={"token": tok, "userIds": [fid]})
+    assert r.status_code == 409
+    assert fc.get("/api/invites").get_json()["invites"] == []
+    # в другую игру хоста позвать можно
+    room2 = host_c.post("/api/rooms", json={"name": "Хост", "avatarType": "emoji", "avatarValue": "🦊"}).get_json()
+    r = host_c.post(f"/api/rooms/{room2['code']}/invite", json={"token": room2["token"], "userIds": [fid]})
+    assert r.status_code == 200
+
+
+def test_silence_is_not_a_decline_but_two_invites_is_the_limit(client, raw_db):
+    host_c, _, room, friends = setup_lobby(client, raw_db)
+    code, tok = room["code"], room["token"]
+    fid = friends[0][1]
+    body = {"token": tok, "userIds": [fid]}
+
+    def expire():
+        raw_db.execute("UPDATE game_invites SET created_at = created_at - 3600")
+        raw_db.commit()
+
+    host_c.post(f"/api/rooms/{code}/invite", json=body)
+    expire()
+    row = host_c.get(f"/api/rooms/{code}/invitable?token={tok}").get_json()["friends"][0]
+    assert row["inviteState"] == "noanswer" and row["canInvite"] is True
+    assert host_c.post(f"/api/rooms/{code}/invite", json=body).status_code == 200  # второй раз
+    expire()
+    row = host_c.get(f"/api/rooms/{code}/invitable?token={tok}").get_json()["friends"][0]
+    assert row["inviteState"] == "noanswer" and row["canInvite"] is False
+    assert host_c.post(f"/api/rooms/{code}/invite", json=body).status_code == 409

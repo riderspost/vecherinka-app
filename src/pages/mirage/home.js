@@ -6,33 +6,12 @@ import { navigate } from "../../router.js";
 import { createAvatarPicker } from "../../avatarPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
+import { RULES_SLIDES } from "../../gameRules.js";
 
 // Four steps: rules, who you are, where you sit (together or apart), then the
 // room (its lobby with the invitation is the fourth step).
+const SLIDES = RULES_SLIDES.mirage;
 const TOTAL_STEPS = 3;
-const SLIDES = [
-  {
-    emoji: "🃏",
-    title: "У каждого пять карт",
-    text: "Картинки странные и многозначные. Свои карты видите только вы.",
-  },
-  {
-    emoji: "💭",
-    title: "Загадайте ассоциацию",
-    text: "Тот, чей ход, тайно выбирает карту и даёт к ней ассоциацию: фразу или голосом. Её должны угадать не все, но хоть кто-то.",
-    demo: { q: "Например", a: "«Сон, из которого не хочется вылезать»" },
-  },
-  {
-    emoji: "🕵️",
-    title: "Подложите похожие",
-    text: "Остальные выбирают из своих карт самую подходящую. Все карты перемешиваются и открываются на столе.",
-  },
-  {
-    emoji: "🗳️",
-    title: "Угадайте загаданную",
-    text: "Голосуйте за карту, которую загадали. Загадывающему 3 очка, если угадали не все. Вам очко за верную карту и очко за каждый голос за вашу. Первый до 30 очков побеждает.",
-  },
-];
 
 // `notice`: a line to show once on the first step (a thank-you after a suggested picture)
 export function renderMirageHome(container, notice) {

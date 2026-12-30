@@ -500,8 +500,10 @@ CREATE TABLE IF NOT EXISTS game_invites (
   from_name TEXT NOT NULL,
   from_avatar_type TEXT,
   from_avatar_value TEXT,
-  status TEXT NOT NULL DEFAULT 'pending',
+  status TEXT NOT NULL DEFAULT 'pending',  -- pending | dismissed | declined (отказ: звать снова в эту игру нельзя)
   created_at REAL NOT NULL,
+  sent_count INTEGER NOT NULL DEFAULT 1,  -- сколько раз звали в эту игру (не больше MAX_INVITES_PER_GAME)
+  responded_at REAL,
   UNIQUE (room_id, to_user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_game_invites_to ON game_invites(to_user_id, status, created_at);

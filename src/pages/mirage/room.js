@@ -436,6 +436,7 @@ export function mountMirageRoomPage(container, code) {
     renderLobbyView(wrap, state, token, code, {
       roomPath: `/mirage/r/${code}`,
       gameTitle: "Миражи",
+      gameType: "mirage",
       showSteps: false,
       startGame: () => mirageApi.start(code, token),
       notes: [`🃏 Играют от ${state.minPlayers} человек. Нужно набрать 30 очков.`],

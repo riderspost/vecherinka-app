@@ -4,8 +4,9 @@ import { escapeHtml } from "./utils.js";
 import { renderTestLinks } from "./devTools.js";
 import { stepsBarHtml } from "./wizard.js";
 import { createShareBlock } from "./shareBlock.js";
-import { avatarWithBadge, openPlayerCard, openInviteSheet, friendCtx } from "./friendBadges.js";
+import { avatarWithBadge, openPlayerCard, openInviteSheet, watchInviteDeclines, friendCtx } from "./friendBadges.js";
 import { lobbySignature } from "./lobbySignature.js";
+import { openRulesSheet, hasRules } from "./gameRules.js";
 import { ensureOnlineRules, onlineRulesAccepted } from "./onlineUi.js";
 
 // The lobby of a game where everyone plays on their own phone: invite (QR,
@@ -92,6 +93,14 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       note.textContent = "Игра видна всем во вкладке «Онлайн», пока вы в лобби. Если вы выйдете, она закроется для всех.";
       root.appendChild(note);
     }
+    if (opts.gameType && hasRules(opts.gameType)) {
+      const rulesBtn = document.createElement("button");
+      rulesBtn.type = "button";
+      rulesBtn.className = "lobby-rules-btn";
+      rulesBtn.textContent = "📖 Как играть";
+      rulesBtn.addEventListener("click", () => openRulesSheet(opts.gameType));
+      root.appendChild(rulesBtn);
+    }
     const text = `Играем в «${gameTitle}», код игры ${code}.`;
     root.appendChild(createShareBlock({ url: shareUrl, text }));
     // Друзей в сети можно позвать только в игры на своих телефонах и только вошедшему в аккаунт.
@@ -103,6 +112,7 @@ export function renderLobbyView(wrap, state, token, code, opts) {
       callBtn.textContent = "👥 Позвать друзей в сети";
       callBtn.addEventListener("click", () => openInviteSheet({ code, token, gameTitle }));
       root.appendChild(callBtn);
+      watchInviteDeclines({ code, token, anchor: callBtn });
     }
   }
 

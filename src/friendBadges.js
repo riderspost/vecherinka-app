@@ -274,6 +274,49 @@ export function friendCtx(state, code, token) {
   };
 }
 
+// Короткий тост (та же плашка .gm-toast, что у «вышел из игры»).
+export function showInviteToast(text) {
+  const t = document.createElement("div");
+  t.className = "gm-toast show";
+  t.setAttribute("role", "status");
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 4500);
+}
+
+// Хост в лобби: узнаёт, что друг отказался от приглашения. Пуша нет, только тост (и метка в шторке).
+const declineSeen = new Map(); // код игры -> уже показанные отказы
+export function watchInviteDeclines({ code, token, anchor }) {
+  const prev = declineSeen.get(code);
+  if (prev && prev.timer) return;
+  // лобби перерисовалось: продолжаем с тем же списком показанных отказов, чтобы не повторять тосты
+  const rec = { ids: prev ? prev.ids : null, timer: null };
+  declineSeen.set(code, rec);
+  const tick = async () => {
+    if (!anchor.isConnected) {
+      clearInterval(rec.timer);
+      rec.timer = null;
+      return;
+    }
+    if (document.hidden) return;
+    try {
+      const { declines } = await friendsGameApi.declines(code, token);
+      if (rec.ids === null) {
+        rec.ids = new Set(declines.map((d) => d.id)); // первый опрос: старые отказы без тоста
+        return;
+      }
+      declines.filter((d) => !rec.ids.has(d.id)).forEach((d) => {
+        rec.ids.add(d.id);
+        showInviteToast(`${d.name} отказался от приглашения`);
+      });
+    } catch (e) {
+      // сеть моргнула или игра уже началась: ничего не делаем
+    }
+  };
+  tick();
+  rec.timer = setInterval(tick, 10000);
+}
+
 // Шторка «Позвать друзей в сети» в лобби удалённой игры.
 export function openInviteSheet({ code, token, gameTitle }) {
   openBottomSheet({
@@ -312,9 +355,31 @@ export function openInviteSheet({ code, token, gameTitle }) {
       friends.forEach((f) => {
         const row = document.createElement("label");
         row.className = "fr-invite-row" + (f.online ? "" : " off");
-        const status = f.invited ? "приглашён" : f.online ? "в сети" : "не в сети";
+        const st = f.inviteState || (f.invited ? "pending" : "none");
+        const locked = f.canInvite === false;
+        if (st === "declined") row.classList.add("declined");
+        const status =
+          st === "declined" ? "отказал(а) приглашению"
+          : st === "pending" ? "приглашён(а), ждём"
+          : st === "noanswer" ? (locked ? "не ответил(а), звали дважды" : "не ответил(а)")
+          : f.online ? "в сети" : "не в сети";
+        const tag =
+          st === "declined" ? `<span class="fr-invite-tag no">отказ</span>`
+          : st === "pending" ? `<span class="fr-invite-tag">ждём</span>`
+          : st === "noanswer" && locked ? `<span class="fr-invite-tag">нет ответа</span>`
+          : "";
         row.innerHTML = `<span class="pb-av pb-friend">${avatarHtml(f)}<i class="pb-mark pb-star">${STAR_SVG}</i></span>
-          <span class="fr-invite-who"><b>${escapeHtml(f.name)}</b><small>${status}</small></span>`;
+          <span class="fr-invite-who"><b>${escapeHtml(f.name)}</b><small>${status}</small></span>${tag}`;
+        if (locked) {
+          // звать нельзя: замок вместо галочки (отказ, ждём ответа или уже звали дважды)
+          row.classList.add("off");
+          const lock = document.createElement("span");
+          lock.className = "fr-invite-lock";
+          lock.textContent = st === "declined" ? "🔒" : "";
+          row.appendChild(lock);
+          list.appendChild(row);
+          return;
+        }
         const box = document.createElement("input");
         box.type = "checkbox";
         box.disabled = !f.online;

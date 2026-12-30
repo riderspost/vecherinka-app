@@ -479,6 +479,7 @@ export function mountReverseRoomPage(container, code) {
     renderLobbyView(wrap, state, token, code, {
       roomPath: `/reverse/r/${code}`,
       gameTitle: "Реверс",
+      gameType: "reverse",
       showSteps: false,
       startGame: () => reverseApi.start(code, token),
       notes,

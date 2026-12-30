@@ -6895,3 +6895,24 @@ h2, h3 {
 .rv-role b { display: block; font-size: 15px; }
 .rv-role span:not(.ic) { font-size: 12.5px; color: var(--hub-dim); }
 .rv-role.you { border-color: var(--hub-pink); background: linear-gradient(135deg, rgba(255,93,162,.18), rgba(138,92,255,.16)); }
+
+/* Правила игры: шторка из меню и кнопка в лобби */
+.rules-card { margin: 0 0 14px; }
+.rules-card h3 { margin: 0 0 4px; font-size: 1.05rem; }
+.rules-card p { margin: 0; line-height: 1.4; }
+.rules-card .rules-demo { margin-top: 6px; opacity: 0.85; }
+.lobby-rules-btn {
+  display: block; width: 100%; margin: 10px 0; padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 14px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+
+/* Приглашение в игру: «Отказаться» и «Войти» второй строкой (макет mockups/invite-decline, вариант A) */
+.invite-banner { flex-wrap: wrap; }
+.ib-btns { display: flex; gap: 8px; width: 100%; margin-top: 2px; }
+.ib-btns > button { flex: 1; }
+.ib-no { border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 999px; padding: 8px 12px; background: none; color: var(--hub-text, #f5f0ff); font: inherit; font-weight: 600; cursor: pointer; }
+.fr-invite-row.declined { opacity: 0.6; }
+.fr-invite-lock { width: 22px; text-align: center; font-size: 15px; flex: none; }
+.fr-invite-tag { font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 3px 9px; white-space: nowrap; background: rgba(255, 255, 255, 0.08); color: var(--text-dim, #b8a9d9); }
+.fr-invite-tag.no { background: rgba(255, 122, 138, 0.16); color: #ff7a8a; border: 1px solid rgba(255, 122, 138, 0.5); }

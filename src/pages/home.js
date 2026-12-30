@@ -6,26 +6,10 @@ import { navigate } from "../router.js";
 import { createAvatarPicker } from "../avatarPicker.js";
 import { mountWizardFrame } from "../wizard.js";
 import { escapeHtml } from "../utils.js";
+import { RULES_SLIDES } from "../gameRules.js";
 
+const SLIDES = RULES_SLIDES.sentence;
 const TOTAL_STEPS = 3;
-const SLIDES = [
-  {
-    emoji: "✍️",
-    title: "Допишите фразу",
-    text: "Каждому показывают начало фразы. Придумайте самое смешное продолжение.",
-    demo: { q: "Мой тайный талант на вечеринках это…", a: "угадывать пароли от чужого вайфая" },
-  },
-  {
-    emoji: "🗳️",
-    title: "Голосуйте за лучшее",
-    text: "Ответы показывают всем, а голосуют за самый смешной. За свою фразу голосовать нельзя.",
-  },
-  {
-    emoji: "🏆",
-    title: "Набирайте очки",
-    text: "Чем больше голосов, тем больше очков. Через 5 раундов узнаем победителя.",
-  },
-];
 
 export function renderHome(container) {
   // The setup always opens on the first step, however it was left last time.

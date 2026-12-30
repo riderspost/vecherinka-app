@@ -6,31 +6,15 @@ import { navigate } from "../../router.js";
 import { createAvatarPicker } from "../../avatarPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
+import { RULES_SLIDES } from "../../gameRules.js";
 
 // Four steps: rules, how we play (together/apart + access), phrases (who makes them up), who you are;
 // then the room (its lobby is the last step).
+const SLIDES = RULES_SLIDES.reverse;
 const TOTAL_STEPS = 4;
 const MODES = [
   { value: "computer", emoji: "🤖", title: "Загадывает компьютер", note: "Фразы из базы, ответ из 4 вариантов" },
   { value: "own", emoji: "✍️", title: "Загадываем сами", note: "Фразу придумывает игрок, ответ вслух, голосование" },
-];
-const SLIDES = [
-  {
-    emoji: "🎙",
-    title: "Загадайте фразу",
-    text: "Один игрок записывает на микрофон короткую фразу. Пока идёт запись, остальные её не слышат.",
-  },
-  {
-    emoji: "⏪",
-    title: "Послушайте наоборот",
-    text: "Запись переворачивают задом наперёд. Другой игрок слушает её по частям и повторяет услышанное: звуки, а не смысл.",
-    demo: { q: "Загадали: «мы идём гулять»", a: "слышно: «ьтялуг мёди ыМ»" },
-  },
-  {
-    emoji: "🎯",
-    title: "Угадайте, что загадали",
-    text: "Повтор переворачивают обратно, и получается похоже на оригинал. Дальше выбираем, как угадывать: фразу загадывает компьютер или вы сами. Это на следующем шаге.",
-  },
 ];
 
 export function renderReverseHome(container) {

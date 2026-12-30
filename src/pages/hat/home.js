@@ -5,33 +5,12 @@ import { navigate } from "../../router.js";
 import { createAvatarPicker } from "../../avatarPicker.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { escapeHtml } from "../../utils.js";
+import { RULES_SLIDES } from "../../gameRules.js";
 
 // The same three steps as the other games played from several phones: rules,
 // who you are, then the room (its lobby is the third step).
+const SLIDES = RULES_SLIDES.hat;
 const TOTAL_STEPS = 2;
-const SLIDES = [
-  {
-    emoji: "✍️",
-    title: "Напишите слова",
-    text: "Каждый тайно пишет 5 слов: только существительные. Пока игра не началась, никто их не видит.",
-    demo: { q: "Например", a: "чайник, море, Гагарин, зонт, лифт" },
-  },
-  {
-    emoji: "🎩",
-    title: "Всё в шляпу",
-    text: "Слова смешиваются в общей шляпе, а игроки случайно делятся на команды по двое. Нечётный игрок усиливает одну из команд.",
-  },
-  {
-    emoji: "⏱",
-    title: "30 секунд на ход",
-    text: "Загадывающий достаёт слово и объясняет его своей команде. Угадали: +1 очко и следующее слово. Слово не идёт? Верните его в шляпу за −1.",
-  },
-  {
-    emoji: "🔁",
-    title: "Три раунда",
-    text: "Слова каждый раз те же. Сначала объясняйте словами, потом только жестами, а в конце одним словом. Нарушили правило: слово пропадает и минус очко.",
-  },
-];
 
 export function renderHatHome(container) {
   // The setup always opens on the first step, however it was left last time.

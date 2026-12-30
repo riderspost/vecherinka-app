@@ -163,6 +163,8 @@ def init_db():
     _ensure_column(db, "players", "rematch_from", "rematch_from TEXT")
     _ensure_column(db, "rooms", "rematch_code", "rematch_code TEXT")
     _ensure_column(db, "users", "invite_policy", "invite_policy TEXT NOT NULL DEFAULT 'friends'")
+    _ensure_column(db, "game_invites", "sent_count", "sent_count INTEGER NOT NULL DEFAULT 1")
+    _ensure_column(db, "game_invites", "responded_at", "responded_at REAL")
     db.execute("CREATE INDEX IF NOT EXISTS idx_rooms_visibility ON rooms(visibility, status)")
     # чтобы по user_id быстро находить игры и места человека
     db.execute("CREATE INDEX IF NOT EXISTS idx_players_user ON players(user_id)")

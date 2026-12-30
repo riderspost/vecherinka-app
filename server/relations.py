@@ -15,6 +15,7 @@ from .rooms_common import get_player_or_404, get_room_or_404
 
 INVITE_TTL_SECONDS = 15 * 60  # приглашение живёт 15 минут
 MAX_INVITED_AT_ONCE = 8
+MAX_INVITES_PER_GAME = 2  # одного человека в одну игру зовём не больше двух раз
 # Звать друзей можно только в игры на своих телефонах и только пока идёт лобби.
 REMOTE_GAMES = ("sentence", "reverse", "mirage")
 
@@ -89,6 +90,29 @@ def _room_player_for_invite(db, code, token):
     return room, player, None
 
 
+def _invitable_item(r, now):
+    """Состояние приглашения для хоста: none | pending (ждём) | noanswer (15 минут тишины) | declined (отказ)."""
+    state, can = "none", True
+    if r["invite_status"] == "declined":
+        state, can = "declined", False
+    elif r["invite_status"] is not None:
+        if r["invited_at"] and now - r["invited_at"] <= INVITE_TTL_SECONDS:
+            state, can = "pending", False
+        else:
+            state = "noanswer"
+            can = (r["sent_count"] or 1) < MAX_INVITES_PER_GAME
+    return {
+        "userId": r["id"],
+        "name": r["name"] or "Игрок",
+        "avatarType": r["avatar_type"] or "emoji",
+        "avatarValue": r["avatar_value"] or "🙂",
+        "online": is_online(r["last_seen_at"], now),
+        "invited": state == "pending",
+        "inviteState": state,
+        "canInvite": can,
+    }
+
+
 @relations_bp.route("/rooms/<code>/invitable", methods=["GET"])
 def invitable(code):
     """Друзья этого игрока, которых можно позвать: онлайн сверху, кто уже в игре, не показываем."""
@@ -100,24 +124,21 @@ def invitable(code):
     rows = db.execute(
         """SELECT u.id, u.name, u.avatar_type, u.avatar_value, u.last_seen_at,
                   (SELECT gi.created_at FROM game_invites gi
-                    WHERE gi.room_id = ? AND gi.to_user_id = u.id AND gi.status = 'pending') AS invited_at
+                    WHERE gi.room_id = ? AND gi.to_user_id = u.id) AS invited_at,
+                  (SELECT gi.status FROM game_invites gi
+                    WHERE gi.room_id = ? AND gi.to_user_id = u.id) AS invite_status,
+                  (SELECT gi.sent_count FROM game_invites gi
+                    WHERE gi.room_id = ? AND gi.to_user_id = u.id) AS sent_count
            FROM friendships f JOIN users u ON u.id = f.friend_id
            WHERE f.user_id = ?
              AND u.id NOT IN (SELECT blocked_id FROM user_blocks WHERE user_id = f.user_id
                               UNION SELECT user_id FROM user_blocks WHERE blocked_id = f.user_id)
              AND u.id NOT IN (SELECT user_id FROM players
                                WHERE room_id = ? AND user_id IS NOT NULL AND left_at IS NULL)""",
-        (room["id"], player["user_id"], room["id"]),
+        (room["id"], room["id"], room["id"], player["user_id"], room["id"]),
     ).fetchall()
     friends = [
-        {
-            "userId": r["id"],
-            "name": r["name"] or "Игрок",
-            "avatarType": r["avatar_type"] or "emoji",
-            "avatarValue": r["avatar_value"] or "🙂",
-            "online": is_online(r["last_seen_at"], now),
-            "invited": bool(r["invited_at"] and now - r["invited_at"] <= INVITE_TTL_SECONDS),
-        }
+        _invitable_item(r, now)
         for r in rows
     ]
     friends.sort(key=lambda f: (not f["online"], f["name"].lower()))
@@ -154,12 +175,18 @@ def invite(code):
         ).fetchone()
         if inside:
             continue
+        prev = db.execute(
+            "SELECT status, sent_count FROM game_invites WHERE room_id = ? AND to_user_id = ?", (room["id"], uid)
+        ).fetchone()
+        if prev and (prev["status"] == "declined" or (prev["sent_count"] or 1) >= MAX_INVITES_PER_GAME):
+            continue  # отказался от этой игры или уже звали два раза: больше не зовём
         db.execute(
             """INSERT INTO game_invites (room_id, from_user_id, to_user_id, from_name, from_avatar_type,
                                          from_avatar_value, status, created_at)
                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
                ON CONFLICT (room_id, to_user_id) DO UPDATE SET
-                 status = 'pending', created_at = excluded.created_at, from_user_id = excluded.from_user_id,
+                 status = 'pending', created_at = excluded.created_at, sent_count = sent_count + 1,
+                 responded_at = NULL, from_user_id = excluded.from_user_id,
                  from_name = excluded.from_name, from_avatar_type = excluded.from_avatar_type,
                  from_avatar_value = excluded.from_avatar_value""",
             (
@@ -176,7 +203,7 @@ def invite(code):
         notify_invited(db, uid, room, player)
     db.commit()
     if not invited:
-        return _error("Эти друзья сейчас не в сети", 409)
+        return _error("Этих друзей сейчас позвать нельзя: нет в сети, отказались или уже звали два раза", 409)
     return jsonify({"invited": invited})
 
 
@@ -241,6 +268,37 @@ def dismiss_invite(invite_id):
     )
     db.commit()
     return jsonify({"ok": True})
+
+
+@relations_bp.route("/invites/<int:invite_id>/decline", methods=["POST"])
+def decline_invite(invite_id):
+    """«Отказаться»: хост увидит отказ и больше не сможет позвать этого человека в эту игру."""
+    uid = session.get("user_id")
+    if not uid:
+        return _error("Нужно войти", 401)
+    db = get_db()
+    cur = db.execute(
+        "UPDATE game_invites SET status = 'declined', responded_at = ? "
+        "WHERE id = ? AND to_user_id = ? AND status != 'declined'",
+        (time.time(), invite_id, uid),
+    )
+    db.commit()
+    return jsonify({"ok": True, "changed": cur.rowcount > 0})
+
+
+@relations_bp.route("/rooms/<code>/invite-declines", methods=["GET"])
+def invite_declines(code):
+    """Кто отказался от приглашений этого хоста: фронт показывает тост «Олег отказался»."""
+    db = get_db()
+    room, player, err = _room_player_for_invite(db, code, request.args.get("token"))
+    if err:
+        return err
+    rows = db.execute(
+        """SELECT gi.id, gi.responded_at, u.name FROM game_invites gi JOIN users u ON u.id = gi.to_user_id
+           WHERE gi.room_id = ? AND gi.from_user_id = ? AND gi.status = 'declined'""",
+        (room["id"], player["user_id"]),
+    ).fetchall()
+    return jsonify({"declines": [{"id": r["id"], "name": r["name"] or "Игрок"} for r in rows]})
 
 
 @relations_bp.route("/rooms/<code>/players/<player_id>/befriend", methods=["POST"])

@@ -602,6 +602,7 @@ export function mountHatRoomPage(container, code) {
     renderLobbyView(wrap, state, token, code, {
       roomPath: `/hat/r/${code}`,
       gameTitle: "Шляпа",
+      gameType: "hat",
       showSteps: false,
       startGame: () => hatApi.start(code, token),
       notes: [`✍️ Каждый напишет по ${WORDS} слов. Играют от ${state.minPlayers} до ${state.maxPlayers} человек.`],
