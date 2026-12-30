@@ -7,6 +7,7 @@ import { openLightbox, shareAllImages } from "../../lightbox.js";
 import { createPhotoThumb, createPendingPhotoThumb } from "../../photoThumb.js";
 import { GAME_MODES, locationLabel, categoryLabel, pickModeLabel } from "./constants.js";
 import { createGenderPicker } from "./genderPicker.js";
+import { genderIconSvg } from "./genderIcon.js";
 import { mountWizardFrame } from "../../wizard.js";
 import { drawGameBar, showGoneScreen, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
 import { openBottomSheet } from "../../swipeSheet.js";
@@ -552,7 +553,7 @@ export function mountFantyRoomPage(container, code, opts) {
 // ♂ / ♀ next to a player in the games where the pair is a man and a woman.
 function genderBadgeHtml(gender) {
   if (gender !== "m" && gender !== "f") return "";
-  return `<span class="gender-badge ${gender === "m" ? "male" : "female"}" title="${gender === "m" ? "Мужчина" : "Женщина"}">${gender === "m" ? "♂" : "♀"}</span>`;
+  return `<span class="gender-badge ${gender === "m" ? "male" : "female"}" title="${gender === "m" ? "Мужчина" : "Женщина"}">${genderIconSvg(gender)}</span>`;
 }
 
 function playersList(players, onRemove, removeBlockedReason, showGender) {
@@ -885,7 +886,7 @@ function renderBottleCircle(players, fanty, ctrl) {
     if (ctrl.showGender && (p.gender === "m" || p.gender === "f")) {
       const badge = document.createElement("span");
       badge.className = `gender-badge on-avatar ${p.gender === "m" ? "male" : "female"}`;
-      badge.textContent = p.gender === "m" ? "♂" : "♀";
+      badge.innerHTML = genderIconSvg(p.gender);
       avatarWrap.appendChild(badge);
     }
 

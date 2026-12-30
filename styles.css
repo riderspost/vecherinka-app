@@ -5003,9 +5003,15 @@ h2, h3 {
 }
 
 .gender-btn em {
+  display: grid;
+  place-items: center;
   font-style: normal;
-  font-size: 30px;
   line-height: 1;
+}
+
+.gender-btn em .gender-icon {
+  width: 34px;
+  height: 34px;
 }
 
 .gender-btn[aria-checked="true"] {
@@ -5146,6 +5152,12 @@ h2, h3 {
   font-size: 15px;
   font-weight: 700;
   line-height: 1;
+}
+
+.gender-badge .gender-icon {
+  width: 62%;
+  height: 62%;
+  display: block;
 }
 
 .gender-badge.male {
