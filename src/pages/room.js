@@ -17,7 +17,7 @@ import {
   refreshPlayersPanel,
   syncClaimRequests,
 } from "../hostTools.js";
-import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../gameMenu.js";
+import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen, openTvLinkSheet } from "../gameMenu.js";
 
 const POLL_MS = 1500;
 
@@ -285,7 +285,7 @@ export function mountRoomPage(container, code, opts) {
         ? [
             {
               text: "📺 Ссылка для ТВ-экрана",
-              run: () => navigator.clipboard.writeText(`${window.location.origin}/r/${code}/display`).catch(() => {}),
+              run: () => openTvLinkSheet(`/r/${code}/display`),
             },
           ]
         : [],

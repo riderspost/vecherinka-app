@@ -9,12 +9,13 @@ import { GAME_MODES, locationLabel, categoryLabel, pickModeLabel } from "./const
 import { createGenderPicker } from "./genderPicker.js";
 import { genderIconSvg } from "./genderIcon.js";
 import { mountWizardFrame } from "../../wizard.js";
-import { drawGameBar, showGoneScreen, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
+import { drawGameBar, showGoneScreen, closeGameMenu, gameMenuIsOpen, openTvLinkSheet } from "../../gameMenu.js";
 import { openBottomSheet } from "../../swipeSheet.js";
 import { createShareBlock } from "../../shareBlock.js";
 import { enableSound, isSoundOn, playSpin, playChime, playBuzzer } from "./tvSound.js";
 import { startRecording, recordingErrorMessage } from "../../audioTools.js";
 import { createRecordingPlayer } from "../../recordingPlayer.js";
+import { clockAdjustedStartedAt } from "../../fantyClock.js";
 
 const POLL_MS = 1500;
 const SPIN_ANIMATION_MS = 9000;
@@ -57,13 +58,6 @@ async function leaveFinishedRoom(state, token, code) {
   return true;
 }
 
-
-function clockAdjustedStartedAt(fanty) {
-  const startedAt = new Date(fanty.performanceStartedAt).getTime();
-  if (!fanty.serverNow) return startedAt;
-  const skew = new Date(fanty.serverNow).getTime() - Date.now();
-  return startedAt - skew;
-}
 
 export function mountFantyRoomPage(container, code, opts) {
   closeGameMenu();
@@ -260,7 +254,6 @@ export function mountFantyRoomPage(container, code, opts) {
     // One phone for everybody: the header has the game, and a menu with stepping out,
     // the TV link and (for the host) ending the game. Removing a player stays in the host's list.
     function drawTopBar(host, state, token) {
-      const displayUrl = `${window.location.origin}/fanty/r/${code}/display`;
       drawGameBar(host, {
         gameType: "fanty",
         code,
@@ -278,7 +271,7 @@ export function mountFantyRoomPage(container, code, opts) {
         extraItems: [
           {
             text: "📺 Ссылка для ТВ-экрана",
-            run: () => navigator.clipboard.writeText(displayUrl).catch(() => {}),
+            run: () => openTvLinkSheet(`/fanty/r/${code}/display`),
           },
         ],
       });

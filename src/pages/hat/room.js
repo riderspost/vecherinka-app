@@ -15,7 +15,7 @@ import {
   syncClaimRequests,
 } from "../../hostTools.js";
 import { hatArt } from "./hatArt.js";
-import { drawGameBar, endBanner, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
+import { drawGameBar, endBanner, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen, openTvLinkSheet } from "../../gameMenu.js";
 import { openBottomSheet } from "../../swipeSheet.js";
 
 const POLL_MS = 1500;
@@ -423,7 +423,7 @@ export function mountHatRoomPage(container, code) {
     if (state.room.together && !state.me.isDisplay) {
       extraItems.push({
         text: "📺 Ссылка для ТВ-экрана",
-        run: () => navigator.clipboard.writeText(`${window.location.origin}/hat/r/${code}/display`).catch(() => {}),
+        run: () => openTvLinkSheet(`/hat/r/${code}/display`),
       });
     }
     if (state.me.isHost && playing && (phase === "turn_ready" || phase === "turn_running")) {

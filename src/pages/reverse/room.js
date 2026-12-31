@@ -28,7 +28,7 @@ import {
   syncClaimRequests,
 } from "../../hostTools.js";
 import { openRulesSheet } from "../../gameRules.js";
-import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
+import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen, openTvLinkSheet } from "../../gameMenu.js";
 
 const POLL_MS = 1500;
 const RANK_MEDALS = { 1: "🥇", 2: "🥈", 3: "🥉" };
@@ -449,7 +449,7 @@ export function mountReverseRoomPage(container, code) {
           ? [
               {
                 text: "📺 Ссылка для ТВ-экрана",
-                run: () => navigator.clipboard.writeText(`${window.location.origin}/reverse/r/${code}/display`).catch(() => {}),
+                run: () => openTvLinkSheet(`/reverse/r/${code}/display`),
               },
             ]
           : [],

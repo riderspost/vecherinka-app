@@ -196,6 +196,23 @@ function openCloseLobbySheet(o) {
   });
 }
 
+// «Ссылка для ТВ-экрана» из меню: показываем ссылку с кнопкой «Копировать»
+// (буфер обмена на http и в части браузеров молча не работает, поэтому одной тихой
+// записи в буфер мало).
+export function openTvLinkSheet(path) {
+  const url = `${window.location.origin}${path}`;
+  openBottomSheet({
+    title: "Ссылка для ТВ-экрана",
+    build: (content) => {
+      const p = document.createElement("p");
+      p.className = "gm-sheet-text";
+      p.textContent = "Откройте эту ссылку в браузере на телевизоре: там будет табло игры.";
+      content.appendChild(p);
+      content.appendChild(createShareBlock({ url, text: "Табло игры на ТВ:" }));
+    },
+  });
+}
+
 function openCodeSheet(o) {
   const game = gameById(o.gameType);
   openBottomSheet({

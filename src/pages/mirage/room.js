@@ -12,7 +12,7 @@ import { escapeHtml } from "../../utils.js";
 import { secretBanner, SECRET_TEXTS } from "../../secretBanner.js";
 import { renderSeatClaim } from "../../seatClaim.js";
 import { openLightbox } from "../../lightbox.js";
-import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen } from "../../gameMenu.js";
+import { drawGameBar, endBanner, leftMark, showGoneScreen, watchDepartures, closeGameMenu, gameMenuIsOpen, openTvLinkSheet } from "../../gameMenu.js";
 import { startRecording, recordingErrorMessage, createPlayButton, stopAllAudio } from "../../audioTools.js";
 import {
   clearClaimRequests,
@@ -364,7 +364,7 @@ export function mountMirageRoomPage(container, code) {
     if (m && m.oneRoom && !state.me.isDisplay) {
       extraItems.push({
         text: "📺 Ссылка для ТВ-экрана",
-        run: () => navigator.clipboard.writeText(`${window.location.origin}/mirage/r/${code}/display`).catch(() => {}),
+        run: () => openTvLinkSheet(`/mirage/r/${code}/display`),
       });
     }
     if (state.me.isHost && SKIP_TEXT[phase]) {
