@@ -200,14 +200,10 @@ def test_voting_rules(client):
     other = next(c["cardId"] for c in table if c["cardId"] not in (mine, target))
     assert vote_for(client, code, others[0], other).status_code == 200  # changed my mind
     seen2 = table_cards(client, code, others[1])
-    me0 = state(client, code, others[0])["me"]["id"]
-    assert next(c for c in seen2 if c["cardId"] == other)["voterIds"] == [me0]
-    assert next(c for c in seen2 if c["cardId"] == target)["voterIds"] == []
+    assert all("voterIds" not in c for c in seen2)  # who voted for what stays hidden while voting
     assert vote_for(client, code, others[0], target).status_code == 200  # and back again
-    # the others can already see who voted for what
     seen = table_cards(client, code, others[1])
-    me = state(client, code, others[0])["me"]["id"]
-    assert next(c for c in seen if c["cardId"] == target)["voterIds"] == [me]
+    assert all("voterIds" not in c for c in seen)
 
 
 def test_some_but_not_all_guessed(client):

@@ -255,9 +255,7 @@ def _build_mirage_state(db, room, player):
         out["slots"] = [{"playerId": p["id"], "done": p["id"] in placed} for p in players]
     if phase == mg.PHASE_VOTE:
         votes = mg.votes_of(db, rid, st["round_number"])
-        by_card = {}
-        for v in votes:
-            by_card.setdefault(v["card_id"], []).append(v["voter_id"])
+        # who voted for which card is not sent to anyone until the round is over
         urls.update(_card_urls(db, [r["card_id"] for r in table]))
         out["table"] = [
             {
@@ -265,7 +263,6 @@ def _build_mirage_state(db, room, player):
                 "cardId": r["card_id"],
                 "url": urls[r["card_id"]],
                 "mine": r["player_id"] == player["id"],
-                "voterIds": by_card.get(r["card_id"], []),
             }
             for r in table
         ]

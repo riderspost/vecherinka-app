@@ -926,15 +926,9 @@ export function mountMirageRoomPage(container, code) {
       }
     }
 
-    // live part: who voted for what, and who is still thinking
+    // live part: who is still thinking (who voted for what stays hidden until the result)
     function paintLive(mm, st) {
       const byId = playersMap(st);
-      mm.table.forEach((c) => {
-        const chips = carousel.querySelector(`.mr-chips[data-card="${c.cardId}"]`);
-        const voters = c.voterIds.map((id) => byId[id]).filter(Boolean);
-        // те же голосующие: аватарки не пересобираем (не мигают)
-        if (chips && !sameSig(chips, voters.map((v) => [v.id, v.name, v.avatarType, v.avatarValue]))) chips.innerHTML = avatarsRow(voters);
-      });
       const wsig = (mm.voters || []).map((x) => { const pl = byId[x.playerId]; return [x.playerId, x.done, pl && pl.name, pl && pl.avatarType, pl && pl.avatarValue]; });
       if (!sameSig(waits, wsig)) waits.innerHTML = waitingList(mm.voters, byId, "✓ проголосовал(а)", "думает…");
     }
