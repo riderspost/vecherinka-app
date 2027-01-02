@@ -21,8 +21,12 @@ from . import hat_game as hg
 from . import mirage_game as mg
 from .db import get_db
 from .rooms_common import (
+    MAX_NAME_LEN,
+    clean_str,
     get_player_or_404,
     get_room_or_404,
+    split_avatar_value,
+    validate_avatar,
     gone_response,
     mark_left,
     players_with_presence,
@@ -193,6 +197,44 @@ def resolve_claim(code, claim_id):
         db.execute("UPDATE seat_claims SET status = 'denied' WHERE id = ?", (claim["id"],))
     db.commit()
     return jsonify({"ok": True})
+
+
+@seats_bp.route("/<code>/profile", methods=["POST"])
+def change_profile(code):
+    """A player changes their own name and avatar while the game is still in the
+    lobby. Only for this game: the account's own name and photo stay as they are."""
+    db = get_db()
+    room = _room(db, code)
+    if not room:
+        return error("Игра не найдена", 404)
+    data = request.get_json(silent=True) or {}
+    me = get_player_or_404(db, room["id"], data.get("token"))
+    if not me:
+        return error("Вы не в этой игре", 403)
+    if me["is_display"]:
+        return error("У экрана нельзя менять имя и фото", 403)
+    if room["status"] != "lobby":
+        return error("Игра уже началась: имя и фото поменять нельзя")
+    name = clean_str(data.get("name"), MAX_NAME_LEN)
+    if not name:
+        return error("Введите имя")
+    avatar_type, avatar_value = validate_avatar(data.get("avatarType"), data.get("avatarValue"))
+    if avatar_type == "emoji":
+        emoji = split_avatar_value(avatar_value)[0]
+        taken = db.execute(
+            """SELECT 1 FROM players
+               WHERE room_id = ? AND is_display = 0 AND left_at IS NULL AND id != ? AND avatar_type = 'emoji'
+                 AND (avatar_value = ? OR avatar_value LIKE ?)""",
+            (room["id"], me["id"], emoji, emoji + "|%"),
+        ).fetchone()
+        if taken:
+            return error("Этот эмодзи уже выбрал другой игрок, выберите другой")
+    db.execute(
+        "UPDATE players SET name = ?, avatar_type = ?, avatar_value = ? WHERE id = ?",
+        (name, avatar_type, avatar_value, me["id"]),
+    )
+    db.commit()
+    return jsonify({"ok": True, "name": name, "avatarType": avatar_type, "avatarValue": avatar_value})
 
 
 @seats_bp.route("/<code>/kick", methods=["POST"])

@@ -65,6 +65,7 @@ export const api = {
     request("GET", `/api/rooms/${code}/claims/${claimId}?secret=${encodeURIComponent(secret)}`),
   resolveClaim: (code, token, claimId, approve) =>
     request("POST", `/api/rooms/${code}/claims/${claimId}/resolve`, { token, approve }),
+  changeProfile: (code, token, profile) => request("POST", `/api/rooms/${code}/profile`, { token, ...profile }),
   kickPlayer: (code, token, playerId) => request("POST", `/api/rooms/${code}/kick`, { token, playerId }),
 };
 

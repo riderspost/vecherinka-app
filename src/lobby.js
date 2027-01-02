@@ -1,5 +1,6 @@
 import { api } from "./api.js";
-import { avatarHtml } from "./avatarPicker.js";
+import { avatarHtml, createAvatarPicker } from "./avatarPicker.js";
+import { openBottomSheet } from "./swipeSheet.js";
 import { escapeHtml } from "./utils.js";
 import { renderTestLinks } from "./devTools.js";
 import { stepsBarHtml } from "./wizard.js";
@@ -164,6 +165,16 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   `;
   root.appendChild(progress);
 
+  // Пока игра не началась, свои имя и фото можно поменять (только в этой игре)
+  if (!isDisplay && token && state.room.status === "lobby") {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "lobby-rules-btn lobby-edit-me";
+    editBtn.textContent = "✏️ Поменять имя и фото";
+    editBtn.addEventListener("click", () => openProfileSheet(state, code, token));
+    root.appendChild(editBtn);
+  }
+
   const seats = document.createElement("div");
   seats.className = "wz-seats";
   const newAvatars = new Map();
@@ -273,4 +284,46 @@ export function renderLobbyView(wrap, state, token, code, opts) {
   }
   cache.root = root;
   cache.sig = sig;
+}
+
+// Шторка «Имя и фото»: меняется только игрок в этой игре, аккаунт не трогаем.
+function openProfileSheet(state, code, token) {
+  const me = state.players.find((p) => p.id === state.me.id);
+  if (!me) return;
+  const taken = state.players
+    .filter((p) => !p.isDisplay && p.id !== me.id && p.avatarType === "emoji")
+    .map((p) => String(p.avatarValue).split("|")[0]);
+  openBottomSheet({
+    title: "Имя и фото",
+    build: (content, close) => {
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "text-input";
+      nameInput.maxLength = 20;
+      nameInput.value = me.name;
+      nameInput.placeholder = "Ваше имя";
+      const picker = createAvatarPicker(me, taken);
+      const err = document.createElement("p");
+      err.className = "wz-note";
+      err.hidden = true;
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "wz-cta";
+      save.textContent = "Сохранить";
+      save.addEventListener("click", async () => {
+        if (picker.isUploading()) return;
+        save.disabled = true;
+        err.hidden = true;
+        try {
+          await api.changeProfile(code, token, { name: nameInput.value.trim(), ...picker.getValue() });
+          close();
+        } catch (e) {
+          err.textContent = e.message;
+          err.hidden = false;
+          save.disabled = false;
+        }
+      });
+      content.append(nameInput, picker.element, err, save);
+    },
+  });
 }

@@ -270,3 +270,41 @@ def test_presence_marks_recently_seen_players_online(client):
     online = {p["name"]: p["online"] for p in s["players"]}
     assert online["Хост"] is True and online["И1"] is True
     assert online["И2"] is False  # never polled
+
+
+# ---- changing name and avatar in the lobby ----
+
+
+def profile(client, code, token, **kw):
+    body = {"token": token, "name": "Новое", "avatarType": "emoji", "avatarValue": "🐱|#ff5da2"}
+    body.update(kw)
+    return client.post(f"/api/rooms/{code}/profile", json=body)
+
+
+@pytest.mark.parametrize("kind", ["sentence", "reverse"])
+def test_profile_can_be_changed_in_the_lobby(client, kind):
+    code, people = make_room(client, kind=kind, players=3, start=False)
+    resp = profile(client, code, people[1]["token"])
+    assert resp.status_code == 200, resp.get_json()
+    st = state(client, code, people[0]["token"], kind)
+    me = next(p for p in st["players"] if p["id"] == people[1]["playerId"])
+    assert me["name"] == "Новое" and me["avatarValue"] == "🐱|#ff5da2"
+
+
+def test_profile_change_is_refused_after_start(client):
+    code, people = make_room(client, players=4, start=True)
+    assert profile(client, code, people[1]["token"]).status_code == 400
+
+
+def test_profile_needs_a_name_and_a_free_emoji(client):
+    code, people = make_room(client, players=3, start=False)
+    assert profile(client, code, people[1]["token"], name=" ").status_code == 400
+    taken = profile(client, code, people[1]["token"], avatarValue=EMOJIS[0])
+    assert taken.status_code == 400
+    # own emoji is fine to keep
+    assert profile(client, code, people[1]["token"], avatarValue=EMOJIS[1]).status_code == 200
+
+
+def test_profile_needs_a_seat_in_the_room(client):
+    code, people = make_room(client, players=2, start=False)
+    assert profile(client, code, "bad-token").status_code == 403
