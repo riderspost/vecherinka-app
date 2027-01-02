@@ -21,6 +21,9 @@ import {
   syncClaimRequests,
 } from "../../hostTools.js";
 
+// Highest score first; equal scores keep a stable order (by name).
+const byScoreDesc = (a, b) => b.totalScore - a.totalScore || String(a.name || "").localeCompare(String(b.name || ""), "ru");
+
 const POLL_MS = 1500;
 const MEDALS = { 1: "🥇", 2: "🥈", 3: "🥉" };
 const MAX_CLUE_SECONDS = 15;
@@ -490,7 +493,7 @@ export function mountMirageRoomPage(container, code) {
   // The round number, who is telling and everybody's points.
   function roundHeader(state, m) {
     const head = el("div", "mr-head");
-    const players = state.players.filter((pl) => !pl.isDisplay);
+    const players = state.players.filter((pl) => !pl.isDisplay).sort(byScoreDesc);
     head.innerHTML = `
       <span class="hat-roundtag">Раунд ${m.roundNumber} · до ${m.winScore} очков</span>
       <div class="mr-scores">${players
@@ -1191,7 +1194,7 @@ export function mountMirageRoomPage(container, code) {
     const players = state.players
       .filter((pl) => !pl.isDisplay)
       .concat((state.leftPlayers || []).filter((pl) => r.gains[pl.id]))
-      .sort((a, b) => b.totalScore - a.totalScore);
+      .sort(byScoreDesc);
     const list = el("div", "mr-points");
     players.forEach((pl) => {
       const g = r.gains[pl.id] || { points: 0, reasons: [] };
@@ -1232,7 +1235,7 @@ export function mountMirageRoomPage(container, code) {
   function renderFinished(wrap, state, token, m) {
     // those who left stay in the table, marked «вышел»
     const players = withRelations(state, state.players.filter((pl) => !pl.isDisplay).concat(state.leftPlayers || [])).sort(
-      (a, b) => b.totalScore - a.totalScore
+      byScoreDesc
     );
     const contenders = players.filter((pl) => !pl.left);
     const top = contenders.length ? contenders[0].totalScore : 0;

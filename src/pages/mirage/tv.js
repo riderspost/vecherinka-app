@@ -6,6 +6,9 @@ import { renderLobbyView } from "../../lobby.js";
 import { avatarHtml } from "../../avatarPicker.js";
 import { escapeHtml } from "../../utils.js";
 
+// Highest score first; equal scores keep a stable order (by name).
+const byScoreDesc = (a, b) => b.totalScore - a.totalScore || String(a.name || "").localeCompare(String(b.name || ""), "ru");
+
 const MEDALS = { 1: "🥇", 2: "🥈", 3: "🥉" };
 
 function el(tag, cls, html) {
@@ -41,7 +44,7 @@ function cardsRow(cards, { target = null, owners = null, voters = null } = {}) {
 }
 
 function scoreBoard(players, winScore) {
-  const sorted = players.slice().sort((a, b) => b.totalScore - a.totalScore);
+  const sorted = players.slice().sort(byScoreDesc);
   const board = el("div", "hat-board");
   let rank = 0;
   let prev = null;
@@ -84,7 +87,7 @@ function render(wrap, state) {
 
   if (state.room.status === "finished" || m.phase === "finished") {
     const all = players.concat(state.leftPlayers || []);
-    const contenders = all.filter((p) => !p.left).sort((a, b) => b.totalScore - a.totalScore);
+    const contenders = all.filter((p) => !p.left).sort(byScoreDesc);
     const top = contenders.length ? contenders[0].totalScore : 0;
     const winners = contenders.filter((p) => p.totalScore === top && top > 0);
     wrap.appendChild(el("h2", "hat-h3", "Игра окончена"));
@@ -149,7 +152,7 @@ function render(wrap, state) {
         const list = el("div", "mr-points");
         players
           .slice()
-          .sort((a, b) => b.totalScore - a.totalScore)
+          .sort(byScoreDesc)
           .forEach((pl) => {
             const g = r.gains[pl.id] || { points: 0, reasons: [] };
             list.appendChild(
