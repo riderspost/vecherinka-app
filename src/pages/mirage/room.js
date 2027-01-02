@@ -873,7 +873,7 @@ export function mountMirageRoomPage(container, code) {
         openLightbox(
           table.map((x) => x.url),
           i,
-          { label: "Выбрать эту карту", show: (k) => !table[k].mine, onClick: (k) => setCurrent(k, true) }
+          { label: "Выбрать эту карту", show: (k) => !m.isStoryteller && !table[k].mine, onClick: (k) => setCurrent(k, true) }
         );
       });
       carousel.appendChild(slide);
@@ -896,7 +896,7 @@ export function mountMirageRoomPage(container, code) {
       ctaBox.innerHTML = "";
       const card = table[current];
       if (m.isStoryteller) {
-        ctaBox.appendChild(p("tagline", "Вы загадывали. Смотрите, как голосуют остальные."));
+        ctaBox.appendChild(p("tagline", "Вы загадали эту карту и не голосуете. Смотрите, как голосуют остальные."));
       } else {
         const voted = !!m.myVote;
         const same = voted && card.cardId === m.myVote;

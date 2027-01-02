@@ -1,4 +1,4 @@
-const CACHE_NAME = "vecherinka-shell-v13";
+const CACHE_NAME = "vecherinka-shell-v14";
 const SHELL_ASSETS = ["/", "/index.html", "/manifest.json", "/styles.css"];
 
 self.addEventListener("install", (event) => {
