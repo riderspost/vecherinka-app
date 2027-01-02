@@ -25,8 +25,28 @@ import { loadSession } from "./storage.js";
 import { confirmJoinOther, noteEnteredRoom, noteLeftRoom } from "./activeGame.js";
 
 if ("serviceWorker" in navigator) {
+  // Открытая вкладка держит старый JS в памяти, пока её не перезагрузят: после деплоя игрок
+  // видел старые экраны. Новая версия сервис-воркера → один раз перезагружаем страницу
+  // (не трогаем, если человек сейчас печатает). Состояние игры хранится на сервере.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading) return;
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      document.addEventListener("focusout", () => location.reload(), { once: true });
+    } else {
+      reloading = true;
+      location.reload();
+    }
+  });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js").then((reg) => {
+      // вернулись в приложение — сразу ищем свежую версию, не ждём браузер
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") reg.update().catch(() => {});
+      });
+    }).catch(() => {});
   });
 }
 
