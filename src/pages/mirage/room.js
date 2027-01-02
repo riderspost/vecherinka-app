@@ -587,7 +587,7 @@ export function mountMirageRoomPage(container, code) {
   }
 
   function emptySlots(state) {
-    return state.players.map((pl) => ({ playerId: pl.id, done: false }));
+    return state.players.filter((pl) => !pl.isDisplay).map((pl) => ({ playerId: pl.id, done: false }));
   }
 
   // ---- the storyteller picks a card and gives the clue ----
