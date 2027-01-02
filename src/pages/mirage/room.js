@@ -873,7 +873,7 @@ export function mountMirageRoomPage(container, code) {
         openLightbox(
           table.map((x) => x.url),
           i,
-          { label: "Выбрать эту карту", show: (k) => !m.isStoryteller && !table[k].mine, onClick: (k) => setCurrent(k, true) }
+          { label: "Выбрать эту карту", show: (k) => !m.isStoryteller && !m.myVote && !table[k].mine, onClick: (k) => setCurrent(k, true) }
         );
       });
       carousel.appendChild(slide);
@@ -898,13 +898,9 @@ export function mountMirageRoomPage(container, code) {
       if (m.isStoryteller) {
         ctaBox.appendChild(p("tagline", "Вы загадали эту карту и не голосуете. Смотрите, как голосуют остальные."));
       } else {
-        const voted = !!m.myVote;
-        const same = voted && card.cardId === m.myVote;
-        if (same || (voted && card.mine)) {
+        if (m.myVote) {
           const chosen = table.find((c) => c.cardId === m.myVote);
-          ctaBox.appendChild(
-            p("tagline", `Вы выбрали №${chosen ? chosen.pos : ""}. Ждём остальных. Можно поменять голос, пока не проголосовали все.`)
-          );
+          ctaBox.appendChild(p("tagline", `Голос принят: вы выбрали №${chosen ? chosen.pos : ""}. Ждём остальных.`));
           return;
         }
         const btn = el("button", "wz-cta");
@@ -913,15 +909,19 @@ export function mountMirageRoomPage(container, code) {
           btn.textContent = "Это ваша карта";
           btn.disabled = true;
         } else {
-          btn.textContent = voted ? `Поменять голос на №${card.pos}` : `Это она (№${card.pos})`;
+          btn.textContent = `Это она (№${card.pos})`;
           btn.addEventListener("click", async () => {
             btn.disabled = true;
             try {
               await mirageApi.vote(code, token, card.cardId);
               await refresh();
             } catch (e) {
-              alert(e.message);
-              btn.disabled = false;
+              // a second tap or a race: the server already has my vote, just show it
+              if (/уже проголосовали/.test(e.message || "")) await refresh();
+              else {
+                alert(e.message);
+                btn.disabled = false;
+              }
             }
           });
         }

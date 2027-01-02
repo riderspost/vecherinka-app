@@ -295,11 +295,9 @@ def vote(db, room, player, card_id):
         raise MirageError("Этой карты нет на столе")
     if table[card_id]["player_id"] == player["id"]:
         raise MirageError("За свою карту голосовать нельзя")
-    # changed your mind: the earlier vote is replaced (allowed until the last vote comes in)
-    db.execute(
-        "DELETE FROM mirage_votes WHERE room_id = ? AND round_number = ? AND voter_id = ?",
-        (room["id"], st["round_number"], player["id"]),
-    )
+    # a vote is final: whoever has voted sees the other votes, so changing it would allow to adapt
+    if any(v["voter_id"] == player["id"] for v in votes_of(db, room["id"], st["round_number"])):
+        raise MirageError("Вы уже проголосовали, голос менять нельзя")
     db.execute(
         "INSERT INTO mirage_votes (room_id, round_number, voter_id, card_id) VALUES (?, ?, ?, ?)",
         (room["id"], st["round_number"], player["id"], card_id),

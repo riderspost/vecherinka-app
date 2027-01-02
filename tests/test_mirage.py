@@ -198,7 +198,9 @@ def test_voting_rules(client):
     assert vote_for(client, code, others[0], 999999).status_code == 400  # not on the table
     assert vote_for(client, code, others[0], target).status_code == 200
     other = next(c["cardId"] for c in table if c["cardId"] not in (mine, target))
-    assert vote_for(client, code, others[0], other).status_code == 200  # changed my mind
+    r = vote_for(client, code, others[0], other)  # a vote is final: no changing the mind
+    assert r.status_code == 400 and "уже проголосовали" in r.get_json()["error"]
+    assert state(client, code, others[0])["mirage"]["myVote"] == target
     def votes_seen(token):
         cards = table_cards(client, code, token)
         if any("voterIds" not in c for c in cards):
@@ -208,11 +210,9 @@ def test_voting_rules(client):
 
     me = state(client, code, others[0])["me"]["id"]
     # the storyteller sees the votes at once, a player who has not voted sees nothing
-    assert votes_seen(teller) == {c["cardId"]: ([me] if c["cardId"] == other else []) for c in table}
+    assert votes_seen(teller) == {c["cardId"]: ([me] if c["cardId"] == target else []) for c in table}
     assert votes_seen(others[1]) is None
-    assert votes_seen(others[0])[other] == [me]  # the voter sees them too
-    assert vote_for(client, code, others[0], target).status_code == 200  # and back again: the list follows
-    assert votes_seen(others[0])[target] == [me] and votes_seen(others[0])[other] == []
+    assert votes_seen(others[0])[target] == [me]  # the voter sees them too
     assert votes_seen(teller)[target] == [me]
     assert votes_seen(others[1]) is None
     # once the second player has voted, they see everything too
