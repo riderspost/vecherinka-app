@@ -24,7 +24,7 @@ HAND_SIZE = 5
 WIN_SCORE = 30
 CLUE_MAX_LEN = 60
 STORYTELLER_POINTS = 3
-GUESS_POINTS = 1  # a correct vote
+GUESS_POINTS = 2  # a correct vote
 ALL_OR_NONE_POINTS = 1  # everybody guessed: each guesser gets this (nobody guessed: no points for taking part)
 VOTE_ON_YOUR_CARD_POINTS = 1
 

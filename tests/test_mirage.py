@@ -231,9 +231,9 @@ def test_some_but_not_all_guessed(client):
     teller_id = next(i for i, t in ids.items() if t == teller)
     gains = {i: after[i] - before[i] for i in after}
     assert gains[teller_id] == 3
-    # one correct guesser: +1; the two wrong votes went to two different players' cards
+    # one correct guesser: +2; the two wrong votes give +1 each to the owners of the cards they went to
     guesser_gains = sorted(gains[i] for i in gains if i != teller_id)
-    assert guesser_gains == [0, 1, 2] or guesser_gains == [1, 1, 1] or sum(guesser_gains) == 3
+    assert sum(guesser_gains) == 4 and max(guesser_gains) >= 2
     assert st["result"]["targetCardId"] == target
     assert all(c["ownerId"] for c in st["result"]["cards"])
 
