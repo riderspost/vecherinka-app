@@ -199,11 +199,25 @@ def test_voting_rules(client):
     assert vote_for(client, code, others[0], target).status_code == 200
     other = next(c["cardId"] for c in table if c["cardId"] not in (mine, target))
     assert vote_for(client, code, others[0], other).status_code == 200  # changed my mind
-    seen2 = table_cards(client, code, others[1])
-    assert all("voterIds" not in c for c in seen2)  # who voted for what stays hidden while voting
-    assert vote_for(client, code, others[0], target).status_code == 200  # and back again
-    seen = table_cards(client, code, others[1])
-    assert all("voterIds" not in c for c in seen)
+    def votes_seen(token):
+        cards = table_cards(client, code, token)
+        if any("voterIds" not in c for c in cards):
+            assert all("voterIds" not in c for c in cards)
+            return None
+        return {c["cardId"]: c["voterIds"] for c in cards}
+
+    me = state(client, code, others[0])["me"]["id"]
+    # the storyteller sees the votes at once, a player who has not voted sees nothing
+    assert votes_seen(teller) == {c["cardId"]: ([me] if c["cardId"] == other else []) for c in table}
+    assert votes_seen(others[1]) is None
+    assert votes_seen(others[0])[other] == [me]  # the voter sees them too
+    assert vote_for(client, code, others[0], target).status_code == 200  # and back again: the list follows
+    assert votes_seen(others[0])[target] == [me] and votes_seen(others[0])[other] == []
+    assert votes_seen(teller)[target] == [me]
+    assert votes_seen(others[1]) is None
+    # once the second player has voted, they see everything too
+    assert vote_for(client, code, others[1], target).status_code == 200
+    assert len(votes_seen(others[1])[target]) == 2
 
 
 def test_some_but_not_all_guessed(client):

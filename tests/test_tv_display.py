@@ -47,3 +47,18 @@ def test_mirage_table_slots_skip_the_display(client):
         assert slot_ids == ids
         assert len(st["mirage"]["slots"]) == 4
         assert all(pid in ids for pid in (x["playerId"] for x in st["mirage"]["placed"]))
+
+
+def test_mirage_display_gets_no_votes_while_voting(client):
+    """ТВ во время голосования не получает, кто за какую карту голосует."""
+    code, tokens = test_mirage.started(client, players=4, one_room=True)
+    tv = _display(client, code)
+    teller, others, _ = test_mirage.roles(client, code, tokens)
+    target = test_mirage.tell(client, code, teller)
+    test_mirage.place_all(client, code, others)
+    table = test_mirage.table_cards(client, code, others[0])
+    assert test_mirage.vote_for(client, code, others[0], target).status_code == 200
+    st = client.get(f"/api/mirage/rooms/{code}/state?token={tv}").get_json()
+    assert st["mirage"]["phase"] == "vote"
+    assert all("voterIds" not in c for c in st["mirage"]["table"])
+    assert any(v["done"] for v in st["mirage"]["voters"])

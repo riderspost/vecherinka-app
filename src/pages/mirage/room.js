@@ -926,9 +926,16 @@ export function mountMirageRoomPage(container, code) {
       }
     }
 
-    // live part: who is still thinking (who voted for what stays hidden until the result)
+    // live part: who voted for what (only if the server sent it: storyteller, or after my own vote) and who is still thinking
     function paintLive(mm, st) {
       const byId = playersMap(st);
+      mm.table.forEach((c) => {
+        if (!c.voterIds) return;
+        const chips = carousel.querySelector(`.mr-chips[data-card="${c.cardId}"]`);
+        const voters = c.voterIds.map((id) => byId[id]).filter(Boolean);
+        // те же голосующие: аватарки не пересобираем (не мигают)
+        if (chips && !sameSig(chips, voters.map((v) => [v.id, v.name, v.avatarType, v.avatarValue]))) chips.innerHTML = avatarsRow(voters);
+      });
       const wsig = (mm.voters || []).map((x) => { const pl = byId[x.playerId]; return [x.playerId, x.done, pl && pl.name, pl && pl.avatarType, pl && pl.avatarValue]; });
       if (!sameSig(waits, wsig)) waits.innerHTML = waitingList(mm.voters, byId, "✓ проголосовал(а)", "думает…");
     }

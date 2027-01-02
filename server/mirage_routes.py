@@ -255,7 +255,13 @@ def _build_mirage_state(db, room, player):
         out["slots"] = [{"playerId": p["id"], "done": p["id"] in placed} for p in players]
     if phase == mg.PHASE_VOTE:
         votes = mg.votes_of(db, rid, st["round_number"])
-        # who voted for which card is not sent to anyone until the round is over
+        by_card = {}
+        for v in votes:
+            by_card.setdefault(v["card_id"], []).append(v["voter_id"])
+        my_vote = next((v["card_id"] for v in votes if v["voter_id"] == player["id"]), None)
+        # who voted for which card: only the storyteller and players who already voted see it
+        # (the TV screen and players still thinking get nothing until the round is over)
+        see_votes = (not player["is_display"]) and (st["storyteller_id"] == player["id"] or my_vote is not None)
         urls.update(_card_urls(db, [r["card_id"] for r in table]))
         out["table"] = [
             {
@@ -263,10 +269,11 @@ def _build_mirage_state(db, room, player):
                 "cardId": r["card_id"],
                 "url": urls[r["card_id"]],
                 "mine": r["player_id"] == player["id"],
+                **({"voterIds": by_card.get(r["card_id"], [])} if see_votes else {}),
             }
             for r in table
         ]
-        out["myVote"] = next((v["card_id"] for v in votes if v["voter_id"] == player["id"]), None)
+        out["myVote"] = my_vote
         voted = {v["voter_id"] for v in votes}
         out["voters"] = [{"playerId": p["id"], "done": p["id"] in voted} for p in mg.voters_of(db, rid, st)]
     if phase in (mg.PHASE_RESULT, mg.PHASE_FINISHED) and st["result_json"]:
