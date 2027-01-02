@@ -90,3 +90,7 @@
 .tv-card small { display: block; margin-top: 4px; }
 .tv-voters { display: flex; gap: 4px; justify-content: center; margin-top: 4px; }
 .tv-voters > * { width: 32px; height: 32px; }
+
+.tv-votechip.wait { opacity: .5; }
+.tv-votechip.done { background: rgba(93,255,167,.28); box-shadow: 0 0 0 2px rgba(93,255,167,.7); font-weight: 700; }
+.tv-votechip.done b { color: #5dffa7; }

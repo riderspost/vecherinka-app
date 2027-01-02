@@ -132,6 +132,12 @@ function render(wrap, state) {
       wrap.appendChild(cardsRow((m.table || []).map((c) => ({ ...c, ownerId: null })).sort((a, b) => a.pos - b.pos)));
       const vs = m.voters || [];
       wrap.appendChild(el("p", "wz-note", `Проголосовали: <b>${vs.filter((v) => v.done).length}</b> из ${vs.length}`));
+      const vchips = el("div", "tv-chips tv-votechips");
+      vs.forEach((v) => {
+        const p = byId[v.playerId];
+        if (p) vchips.appendChild(el("span", "tv-chip tv-votechip" + (v.done ? " done" : " wait"), `${avatarHtml(p)} <span class="tv-vname">${escapeHtml(p.name)}</span> <b>${v.done ? "✓ проголосовал" : "…"}</b>`));
+      });
+      wrap.appendChild(vchips);
       break;
     }
     case "result": {

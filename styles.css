@@ -5859,8 +5859,9 @@ h2, h3 {
 
 /* who is still choosing / voting */
 .mirage-room .mr-waits { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; justify-content: center; }
-.mirage-room .mr-wait { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hub-dim); }
+.mirage-room .mr-wait { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--hub-dim); padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.05); opacity: .65; }
 .mirage-room .mr-wait em { font-style: normal; color: #ffb86b; }
+.mirage-room .mr-wait.done { opacity: 1; background: rgba(93,255,167,.16); color: #fff; font-weight: 700; box-shadow: 0 0 0 1px rgba(93,255,167,.45); }
 .mirage-room .mr-wait.done em { color: #5dffa7; }
 
 /* the confirmation sheet */
