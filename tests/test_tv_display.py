@@ -31,3 +31,19 @@ def test_mirage_display_state(client):
     tv = _display(client, code)
     st = client.get(f"/api/mirage/rooms/{code}/state?token={tv}").get_json()
     assert st["me"]["isDisplay"] and st["mirage"]["oneRoom"] is True
+
+
+def test_mirage_table_slots_skip_the_display(client):
+    """Слоты стола (фаза «выбирают карты») — только игроки, без экрана."""
+    code, tokens = test_mirage.started(client, players=4, one_room=True)
+    tv = _display(client, code)
+    teller, others, by_id = test_mirage.roles(client, code, tokens)
+    test_mirage.tell(client, code, teller)
+    ids = {test_mirage.state(client, code, t)["me"]["id"] for t in tokens}
+    for token in (tv, teller, others[0]):
+        st = client.get(f"/api/mirage/rooms/{code}/state?token={token}").get_json()
+        assert st["mirage"]["phase"] == "pick"
+        slot_ids = {s["playerId"] for s in st["mirage"]["slots"]}
+        assert slot_ids == ids
+        assert len(st["mirage"]["slots"]) == 4
+        assert all(pid in ids for pid in (x["playerId"] for x in st["mirage"]["placed"]))

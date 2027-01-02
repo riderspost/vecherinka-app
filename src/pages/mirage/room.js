@@ -565,6 +565,7 @@ export function mountMirageRoomPage(container, code) {
     wrap.appendChild(count);
     const paint = (slots, st) => {
       const byId2 = playersMap(st);
+      slots = slots.filter((slot) => !(byId2[slot.playerId] && byId2[slot.playerId].isDisplay));
       const ssig = slots.map((slot) => { const pl = byId2[slot.playerId]; return [slot.playerId, slot.done, pl && pl.name, pl && pl.avatarType, pl && pl.avatarValue]; });
       if (sameSig(strip, ssig)) return;
       strip.innerHTML = slots
